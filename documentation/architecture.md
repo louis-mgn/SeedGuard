@@ -13,7 +13,7 @@ We want a clear separation and distribution of distinct tasks :
 
 - **compute budget**: the planned limit of computational resources, time, or money assigned to train a model, to be determined with Juan if we use Slurm, or depends on one's computer 
 - **checkpoint**: saved snapshot of a model's state at a specific point in time, for instance after a period of training. It includes the model parameters (learned weights and biases), the training metadata (current epoch, batch number, learning rate schedule) and the optimizer state (Momentum and historical update values needed to continue optimization smoothly)
-- **epoch**: an instant in time chosen as the origin of a particular calendar era. The "epoch" serves as a reference point from which time is measured.
+- **epoch**: one complete pass of the entire training dataset through the model.
 - **variance decomposition**: The decomposition of a learning algorithm's expected out-of-sample error into bias (error from erroneous assumptions or oversimplification) and variance (error from sensitivity to small fluctuations in the training set)
 - **best-of-k inflation attack**: in case we do the prompt axis = lots of variations of a same prompt to get the "best result"
 - **container image digest**: A Docker image digest is a unique, cryptographic identifier (SHA-256 hash) representing the content of a Docker image
