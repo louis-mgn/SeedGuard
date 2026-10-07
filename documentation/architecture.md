@@ -22,7 +22,7 @@ We want a clear separation and distribution of distinct tasks :
 
 For our first prototype, we are leaving out the security part, only implementing some metrics, only creating one adapter for one model family (and potentially only one model).
 
-## Aims (to be checked!)
+## Aims
 
 In the initial proposal, there's 2 kind of comparison/evaluation to be made. 
 It is easier to first implement the case 1 before complexifying the scheduler to do it on multiple configurations at the same time. 
@@ -366,7 +366,7 @@ Rudimentary example of a user's input YAML file :
 ```yaml
 # experiments/movielens_bpr.yaml
 adapter: recsys
-backbone: BPR             # must exist in recsys/config_map.py
+backbone: BPR             # must exist in recsys/manifest.py
 dataset: ml-1m
 hyperparameters:
   learning_rate: 0.001
@@ -379,6 +379,7 @@ metrics: [ndcg@10, recall@10]
 
 **Then it takes the following path :** 
 
+```        
         BEFORE (control plane, light)                 DURING (container, heavy)
 
 User spec ─► API ─► Adapter manifest                  Job runner ─► Adapter executor ─► RecBole
@@ -388,6 +389,7 @@ User spec ─► API ─► Adapter manifest                  Job runner ─► 
           Ledger (pre-registration) ─► Scheduler ──(job file)
                                           ▲
                                           └── reads manifest (cost, axes, partial results)
+```
 
 DURING designs the run time
 
