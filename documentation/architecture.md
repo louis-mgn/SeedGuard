@@ -289,7 +289,7 @@ seedguard/
 ├── pyproject.toml
 ├── docker-compose.yml          # API + DB + dashboard for local use
 │
-├── src/seedguard/
+├── src/
 │   ├── api/                    # Experiment spec / API
 │   │   ├── main.py             # FastAPI app
 │   │   └── routes/             # experiments, runs, results, export
