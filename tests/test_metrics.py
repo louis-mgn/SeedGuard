@@ -1,10 +1,10 @@
 import unittest
 
-from metrics.auc import compute_auc
-from metrics.evaluator import Evaluator
-from metrics.mrr import compute_mrr
-from metrics.ndcg import compute_ndcg
-from metrics.recall import compute_recall
+from seedguard.metrics.auc import compute_auc
+from seedguard.metrics.evaluator import Evaluator
+from seedguard.metrics.mrr import compute_mrr
+from seedguard.metrics.ndcg import compute_ndcg
+from seedguard.metrics.recall import compute_recall
 
 
 class MetricTests(unittest.TestCase):
