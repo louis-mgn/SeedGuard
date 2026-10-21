@@ -17,16 +17,47 @@
     {
       "user_id": "user_001",
       "relevant_items": ["m001", "m002", "m006"],
+      "disliked_items": ["m003", "m005", "m008"],
+      "predicted_scores": {
+        "m001": 0.9,
+        "m002": 0.8,
+        "m003": 0.2,
+        "m005": 0.6,
+        "m006": 0.6,
+        "m008": 0.4
+      },
       "recommended_items": ["m002", "m007", "m001", "m006", "m004"]
     },
     {
       "user_id": "user_002",
       "relevant_items": ["m004", "m005", "m009", "m011"],
+      "disliked_items": ["m001", "m003", "m006", "m010"],
+      "predicted_scores": {
+        "m001": 0.1,
+        "m003": 0.3,
+        "m004": 0.4,
+        "m005": 0.9,
+        "m006": 0.2,
+        "m009": 0.7,
+        "m010": 0.8,
+        "m011": 0.6
+      },
       "recommended_items": ["m008", "m004", "m011", "m005", "m010"]
     },
     {
       "user_id": "user_003",
       "relevant_items": ["m003", "m007", "m008", "m012"],
+      "disliked_items": ["m002", "m004", "m005", "m006"],
+      "predicted_scores": {
+        "m002": 0.1,
+        "m003": 0.9,
+        "m004": 0.3,
+        "m005": 0.5,
+        "m006": 0.7,
+        "m007": 0.6,
+        "m008": 0.4,
+        "m012": 0.8
+      },
       "recommended_items": ["m003", "m012", "m001", "m007", "m008"]
     }
   ]
