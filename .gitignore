@@ -12,3 +12,4 @@ ENV/
 .ruff_cache/
 .coverage
 htmlcov/
+results/
