@@ -14,3 +14,4 @@ ENV/
 htmlcov/
 results/
 artifacts/
+.vscode/
