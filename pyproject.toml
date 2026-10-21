@@ -1,0 +1,18 @@
+[project]
+name = "SeedGuard"
+version = "v1.0.0"
+description = "SeedGuard project for testing how different seeds effect the models"
+authors = [
+    { name = "Aziz Kadem", email = "kadem.aziz@gmail.com" },
+]
+readme = "README.md"
+requires-python = ">=3.14,<4.0"
+dependencies = [
+    "PyYAML>=6.0",
+]
+
+[tool.poetry]
+package-mode = false
+
+[virtualenvs]
+in-project = true
