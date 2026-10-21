@@ -1,0 +1,12 @@
+adapter: dummy
+
+dataset: data/sample_movie_recommendations.json
+
+hyperparameters: {}
+
+seeds:
+  train: [1, 2, 3, 4, 8]
+  infer: [1, 2, 3, 4, 8]
+  split: 0
+
+metrics: [recall@5, ndcg@5, mrr, auc]
