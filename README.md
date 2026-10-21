@@ -12,8 +12,10 @@ pip install -r requirements.txt
 ## Run
 
 ```bash
-PYTHONPATH=src python -m runner.run config.yaml
+PYTHONPATH=src python -m runner.run
 ```
+
+By default this uses `config.yaml` in the SeedGuard folder. To use another config file, pass its path: `PYTHONPATH=src python -m runner.run YOUR_config.yaml`.
 
 `config.yaml` picks the adapter, seeds and metrics. 
 Current state runner (21.10.2026) trains one model per training seed and evaluates it with every inference seed. 
