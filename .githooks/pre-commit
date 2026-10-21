@@ -1,0 +1,5 @@
+#!/bin/sh
+set -eu
+
+python -m compileall -q metrics tests
+python -m unittest discover -s tests -v
