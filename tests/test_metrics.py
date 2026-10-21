@@ -1,12 +1,17 @@
 import unittest
 
 from metrics.auc import compute_auc
+from metrics.evaluator import Evaluator
 from metrics.mrr import compute_mrr
 from metrics.ndcg import compute_ndcg
 from metrics.recall import compute_recall
 
 
 class MetricTests(unittest.TestCase):
+	def test_evaluator_is_abstract(self):
+		with self.assertRaises(TypeError):
+			Evaluator()
+
 	def test_recall_at_k(self):
 		self.assertEqual(compute_recall(["a", "b", "c"], ["b", "c"], k=2), 0.5)
 
