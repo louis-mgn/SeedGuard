@@ -15,7 +15,11 @@ pip install -r requirements.txt
 PYTHONPATH=src python -m runner.run config.yaml
 ```
 
-`config.yaml` picks the adapter, seeds and metrics. 
-Current state runner (21.10.2026) trains one model per training seed and evaluates it with every inference seed. 
+`config.yaml` picks the adapter, seeds and metrics.
+Current state runner (21.10.2026) trains one model per training seed and evaluates it with every inference seed.
 
 Results of runner are saved in `results/<config name>/`, one JSON file per training seed.ain
+
+Before each commit, the pre-commit hook checks Python syntax and runs the unit tests. The commit-msg hook enforces Conventional Commit subjects, such as `feat(metrics): add precision`. The pre-push hook blocks pushes directly to `main`; push to a feature branch and open a pull request instead.
+
+Git hooks run locally and can be bypassed, so configure `main` as a protected branch on the remote host to enforce this rule for everyone.
