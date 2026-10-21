@@ -1,16 +1,16 @@
 import unittest
 
-from seedguard.metrics.auc import compute_auc
-from seedguard.metrics.evaluator import Evaluator
-from seedguard.metrics.mrr import compute_mrr
-from seedguard.metrics.ndcg import compute_ndcg
-from seedguard.metrics.recall import compute_recall
+from metrics.auc import compute_auc
+from metrics.evaluator import Evaluator
+from metrics.mrr import compute_mrr
+from metrics.ndcg import compute_ndcg
+from metrics.recall import compute_recall
 
 
 class MetricTests(unittest.TestCase):
 	def test_evaluator_is_abstract(self):
 		with self.assertRaises(TypeError):
-			Evaluator()
+			_ = Evaluator() # type: ignore
 
 	def test_recall_at_k(self):
 		self.assertEqual(compute_recall(["a", "b", "c"], ["b", "c"], k=2), 0.5)
@@ -26,8 +26,8 @@ class MetricTests(unittest.TestCase):
 
 	def test_auc_rejects_overlapping_classes(self):
 		with self.assertRaises(ValueError):
-			compute_auc({"movie": 1.0}, ["movie"], ["movie"])
+			_ = compute_auc({"movie": 1.0}, ["movie"], ["movie"])
 
 
 if __name__ == "__main__":
-	unittest.main()
+	_ = unittest.main()

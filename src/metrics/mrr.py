@@ -1,10 +1,12 @@
+from typing import Any
+
 from metrics.evaluator import Evaluator
 
 
 class MRREvaluator(Evaluator):
-	def compute(self, recommended_items, relevant_items, k=None):
+	def compute(self, recommended_items: list[Any], relevant_items: list[Any], k: int | None = None):
 		"""Return the reciprocal rank of the first relevant item, optionally at k."""
-		relevant_items = set(relevant_items)
+		relevant_items = list(set(relevant_items))
 		ranked_items = list(dict.fromkeys(recommended_items))
 		if k is not None:
 			ranked_items = ranked_items[:k]
@@ -16,5 +18,5 @@ class MRREvaluator(Evaluator):
 		return 0.0
 
 
-def compute_mrr(recommended_items, relevant_items, k=None):
+def compute_mrr(recommended_items: list[Any], relevant_items: list[Any], k: int | None = None):
 	return MRREvaluator().compute(recommended_items, relevant_items, k)
