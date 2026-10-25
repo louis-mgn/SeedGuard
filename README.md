@@ -11,6 +11,12 @@ pip install -r requirements.txt
 
 ## Run
 
+For the version with the dummy version (linear regression)
+```bash
+python3 -m src.api.main tests/dummy_linear.yaml
+```
+
+Otherwise :
 ```bash
 PYTHONPATH=src python -m runner.run
 ```
