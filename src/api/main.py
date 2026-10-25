@@ -7,6 +7,10 @@ Local backend: temporary stand-in for the combo api/scheduler.
   4. print the seed matrix
 
 Usage:  python3 main.py [config.yaml]      (default: config.yaml at the project root)
+
+Documentation says that src/api/main.py will be the FastAPI app, the entry point that receives uploaded specs. 
+The local runner temporarily living there is fine for now, but when you build the API move it to
+src/scheduler/backends/local.py (see doc)
 """
 import json
 import sys
