@@ -1,12 +1,14 @@
-from metrics.evaluator import Evaluator
+from typing import Any
+
+from src.metrics.evaluator import Evaluator
 
 
 class AUCEvaluator(Evaluator):
-	def compute(self, predicted_scores, liked_items, disliked_items):
+	def compute(self, predicted_scores: dict[Any, float], liked_items: list[Any], disliked_items: list[Any]):
 		"""Return pairwise AUC for liked and disliked items for one user."""
-		liked_items = set(liked_items)
-		disliked_items = set(disliked_items)
-		if liked_items & disliked_items:
+		liked_items = list(set(liked_items))
+		disliked_items = list(set(disliked_items))
+		if set(liked_items) & set(disliked_items):
 			raise ValueError("An item cannot be both liked and disliked.")
 
 		if not liked_items or not disliked_items:
@@ -27,5 +29,5 @@ class AUCEvaluator(Evaluator):
 		return correct_pairs / pair_count
 
 
-def compute_auc(predicted_scores, liked_items, disliked_items):
+def compute_auc(predicted_scores: dict[Any, float], liked_items: list[Any], disliked_items: list[Any]):
 	return AUCEvaluator().compute(predicted_scores, liked_items, disliked_items)

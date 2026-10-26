@@ -1,12 +1,13 @@
 from math import log2
+from typing import Any
 
-from metrics.evaluator import Evaluator
+from src.metrics.evaluator import Evaluator
 
 
 class NDCGEvaluator(Evaluator):
-	def compute(self, recommended_items, relevant_items, k=None):
+	def compute(self, recommended_items: list[Any], relevant_items: list[Any], k: int | None = None):
 		"""Return NDCG for a ranked list with binary relevance labels."""
-		relevant_items = set(relevant_items)
+		relevant_items = list(set(relevant_items))
 		ranked_items = list(dict.fromkeys(recommended_items))
 		if k is not None:
 			ranked_items = ranked_items[:k]
@@ -27,5 +28,5 @@ class NDCGEvaluator(Evaluator):
 		return dcg / ideal_dcg
 
 
-def compute_ndcg(recommended_items, relevant_items, k=None):
+def compute_ndcg(recommended_items: list[Any], relevant_items: list[Any], k: int | None = None):
 	return NDCGEvaluator().compute(recommended_items, relevant_items, k)
