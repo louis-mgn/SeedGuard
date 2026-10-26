@@ -1,10 +1,10 @@
 import unittest
 
-from metrics.auc import compute_auc
-from metrics.evaluator import Evaluator
-from metrics.mrr import compute_mrr
-from metrics.ndcg import compute_ndcg
-from metrics.recall import compute_recall
+from src.metrics.auc import compute_auc
+from src.metrics.evaluator import Evaluator
+from src.metrics.mrr import compute_mrr
+from src.metrics.ndcg import compute_ndcg
+from src.metrics.recall import compute_recall
 
 
 class MetricTests(unittest.TestCase):

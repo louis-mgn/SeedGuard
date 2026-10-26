@@ -1,6 +1,6 @@
 from typing import Any
 
-from metrics.evaluator import Evaluator
+from src.metrics.evaluator import Evaluator
 
 
 class MRREvaluator(Evaluator):
