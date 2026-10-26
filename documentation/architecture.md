@@ -20,7 +20,7 @@ We want a clear separation and distribution of distinct tasks :
 
 ## First iteration 
 
-For our first prototype, we are leaving out the security part, only implementing some metrics, only creating one adapter for one model family (and potentially only one model).
+For our first prototype, we are leaving out the security part, only implementing some metrics, only creating one adapter for one model family (and potentially only one model). In order to code multiple models in one adapter, a registry structure should be use for the specific code (different models of a same family using different libraries). In the adapter folder, `backbones.py` implements a class for each model with the specfic parts (eg : init (starting weights), forward (predictions) and grad (gradients))
 
 ## Aims
 
@@ -92,6 +92,7 @@ It is the web interface, features the use cases concerning the usability. It has
 It is the API, the entry point. **Receives the user's files (hyperparameter, seed list if we choose to give them instead of generating them "randomly", chosen metrics, compute budget if given and not hardcoded somewhere)**.     
 Has to check the validity of the files, then stores it as "one experiment" (in database and artifact storage).   
 Can return the results of a given experiment.   
+Refine its use 
 
 #### Scheduler 
 
@@ -231,7 +232,10 @@ adapters/recsys/
 ├── executor.py       # heavy: train / evaluate / fingerprint (imports RecBole, the real library)
 ├── seeds.py          # used by the executor, maps train/split/infer seeds to the library's
 ├── data.py           # used by the executor
-└── determinism.py    # checks and GPU flags
+├── determinism.py    # checks and GPU flags
+├── Dockerfile        # 1 dockerfile to create an image that will be send to the cluster if compatible 
+├── __init__.py
+└── requirements.txt  # the libraries needed by the model(s) inside the adapter
 ```
 
 **Manifest** : pure Python with no heavy imports. It holds the supported backbones, allowed parameters, valid metrics, the stochastic sources, and the config translation. It is used by the API, the dashboard and the scheduler.
@@ -266,7 +270,7 @@ For well-known datasets, the adapter can download them itself from the official 
 
 For the security part : Before the first run, SeedGuard hashes the dataset files and records that hash in the pre-registration entry. If someone changes the data afterwards, the hash no longer matches. Note also that the **data-split should be saved as an artifact and hashed, so every run can be tied to the exact partition it used**.
 
-### Storage
+### Storage (To be refined)
 #### Metadata DB
 
 Stores configs, seeds, metric values, job status, and the ledger entries.
@@ -301,7 +305,7 @@ seedguard/
 │   │   ├── stopping.py         # sequential stopping rules
 │   │   ├── cost_model.py       # time / resource model
 │   │   └── backends/           # where jobs are sent
-│   │       ├── local.py
+│   │       ├── local.py        # ATTENTION : there is a separation of logic between this file, the API (main), the scheduler and the runner !! 
 │   │       └── slurm.py
 │   │
 │   ├── stats/                  # Stats engine
@@ -335,7 +339,6 @@ seedguard/
 │       └── artifacts.py
 │
 ├── runner/                     # Job runner (separate, light image)
-│   ├── Dockerfile              # Attention: each adapter gets its own dependencies, ideally in its own container image (otherwise risk of conflicting packages)
 │   └── run_job.py              # loads adapter, runs, signs, reports
 │
 ├── dashboard/                  # Dashboard
@@ -354,7 +357,7 @@ seedguard/
 
 Be sure for the aims (ask Juan).
 
-First, code `adapters/base.py` and one adapter on the local backend, then `stats/`, then the Scheduler (at this point or latern try to connect it to Slurm, see the documentation sent by Juan), then a rudimentary dashboard. 
+First, code `adapters/base.py` and one adapter on the local backend, then `stats/`, then the Scheduler (at this point or later try to connect it to Slurm, see the documentation sent by Juan), then a rudimentary dashboard. 
 
 After that, start to implement the security part (`provenance/`) before the system gets too complicated.
 

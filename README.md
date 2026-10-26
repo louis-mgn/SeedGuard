@@ -11,6 +11,12 @@ pip install -r requirements.txt
 
 ## Run
 
+For the version with the dummy version (linear regression)
+```bash
+python3 -m src.api.main tests/dummy_linear.yaml
+```
+
+Otherwise :
 ```bash
 PYTHONPATH=src python -m runner.run
 ```
@@ -21,3 +27,7 @@ By default this uses `config.yaml` in the SeedGuard folder. To use another confi
 Current state runner (21.10.2026) trains one model per training seed and evaluates it with every inference seed. 
 
 Results of runner are saved in `results/<config name>/`, one JSON file per training seed.ain
+
+Before each commit, the pre-commit hook checks Python syntax and runs the unit tests. The commit-msg hook enforces Conventional Commit subjects, such as `feat(metrics): add precision`. The pre-push hook blocks pushes directly to `main`; push to a feature branch and open a pull request instead.
+
+Git hooks run locally and can be bypassed, so configure `main` as a protected branch on the remote host to enforce this rule for everyone.
