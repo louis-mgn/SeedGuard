@@ -11,4 +11,4 @@ seeds:
   infer: [1, 2, 3, 4, 8]
   split: 0
 
-metrics: [recall@5, ndcg@5, mrr, auc]
+metrics: [mse, mae, r2]

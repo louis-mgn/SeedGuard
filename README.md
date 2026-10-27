@@ -3,17 +3,34 @@ A Scalable, Secure and Usable System for SeedRobustness Evaluation of Deep Learn
 
 ## Setup
 
+Requires Python 3.14 or newer and [Poetry](https://python-poetry.org/).
+
 ```bash
-python3 -m venv .venv
-source .venv/bin/activate
-pip install -r requirements.txt
+poetry install
+```
+
+Turn on the git hooks once per clone:
+```bash
+chmod +x .githooks/*
+git config core.hooksPath .githooks
 ```
 
 ## Run
 
-For the version with the dummy version (linear regression)
 ```bash
-python3 -m src.api.main tests/dummy_linear.yaml
+poetry run python -m src.api.main
+```
+By default, config is set to `config.yaml`.
+It picks the adapter, backbone, dataset, seeds, metrics and hyperparameters. 
+
+The dummy adapter ignores `dataset` and uses generated data.
+
+Results of a run are saved in `results/<config name>/`, one JSON file per training seed.
+
+## Run a single job
+Run a single job (one training seed), for example inside a container:
+```bash
+poetry run python -m runner.run tests/dummy_linear.yaml --train-seed 1 --out results/seed1.json
 ```
 
 For the poetry setup 
@@ -23,18 +40,18 @@ poetry run python -m src.api.main tests/dummy_linear.yaml
 
 
 Otherwise :
+It trains with that one seed, evaluates with every inference seed and writes the result to the `--out` file. It exits with code 1 if the job failed.
+
+## Run a job with alternative configs
+You can run the solution with a different or custom made config file, the default is `config.yaml`
 ```bash
-PYTHONPATH=src python -m runner.run
+poetry run python -m src.api.main YOUR_CONFIG.yaml
 ```
 
-By default this uses `config.yaml` in the SeedGuard folder. To use another config file, pass its path: `PYTHONPATH=src python -m runner.run YOUR_config.yaml`.
 
-`config.yaml` picks the adapter, seeds and metrics. 
-Current state runner (21.10.2026) trains one model per training seed and evaluates it with every inference seed. 
+## Poetry
 
-Results of runner are saved in `results/<config name>/`, one JSON file per training seed.ain
-
-Before each commit, install the project dependencies with `poetry install`. The pre-commit hook uses Poetry to check Python syntax and run the unit tests. The commit-msg hook enforces Conventional Commit subjects, such as `feat(metrics): add precision`. The pre-push hook blocks pushes directly to `main`; push to a feature branch and open a pull request instead.
+The pre-commit hook uses Poetry to check Python syntax and run the unit tests. The commit-msg hook enforces Conventional Commit subjects, such as `feat(metrics): add precision`. The pre-push hook blocks pushes directly to `main`; push to a feature branch and open a pull request instead. The hooks only run after you turn them on (see Setup).
 
 Git hooks run locally and can be bypassed, so configure `main` as a protected branch on the remote host to enforce this rule for everyone.
 
