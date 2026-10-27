@@ -1,5 +1,7 @@
 adapter: dummy
 
+backbone: linear
+
 dataset: data/sample_movie_recommendations.json
 
 hyperparameters: {}
