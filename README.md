@@ -16,6 +16,12 @@ For the version with the dummy version (linear regression)
 python3 -m src.api.main tests/dummy_linear.yaml
 ```
 
+For the poetry setup 
+```bash
+poetry run python -m src.api.main tests/dummy_linear.yaml
+```
+
+
 Otherwise :
 ```bash
 PYTHONPATH=src python -m runner.run
