@@ -1,66 +1,103 @@
 """
-Local backend: temporary stand-in for the combo api/scheduler.
+Local backend entrypoint.
 
-  1. validate the YAML (stop here if it is invalid)
-  2. run one job per train seed (a failed job does not stop the others)
-  3. save each result in results/<config name>/seed<N>.json
-  4. print the seed matrix
+Validates the YAML, then hands the seed loop to the local scheduler backend.
+(The scheduler decides which train seeds to run; the runner executes one job.)
 
-Usage:  python3 main.py [config.yaml]      (default: config.yaml at the project root)
+Usage:  python -m src.api.main [config.yaml]
 
-Documentation says that src/api/main.py will be the FastAPI app, the entry point that receives uploaded specs. 
-The local runner temporarily living there is fine for now, but when you build the API move it to
-src/scheduler/backends/local.py (see doc)
+Optional adaptive Case-1 sampling (min/max seeds + stability):
+  python -m src.api.main config.yaml --adaptive
+  python -m src.api.main config.yaml --adaptive --min-seeds 2 --batch-size 2
 """
-import json
+from __future__ import annotations
+
+import argparse
 import sys
 from pathlib import Path
 
 import yaml
 from pydantic import ValidationError
 
+from runner.run import load_adapter
+from src.scheduler.backends.local import run_local_experiment
+from src.scheduler.stopping import StoppingConfig
 from src.spec.schema import Spec
-from runner.run import load_adapter, run_job
 
 
 def print_matrix(spec: Spec, jobs: dict) -> None:
-    metric = spec.metrics[0]
-    print(f"\nSeed matrix for {metric} (rows = train seeds, columns = infer seeds)")
-    print("train\\infer " + "  ".join(f"{s:>8}" for s in spec.seeds.infer))
-    for train_seed, job in jobs.items():
-        if job["status"] != "completed":
-            print(f"{train_seed:>11}   FAILED (see the results file)")
-            continue
-        row = "  ".join(f"{job['metrics'][str(s)][metric]:8.4f}" for s in spec.seeds.infer)
-        print(f"{train_seed:>11} {row}   ckpt={job['checkpoint_hash']}")
+	metric = spec.metrics[0]
+	print(f"\nSeed matrix for {metric} (rows = train seeds, columns = infer seeds)")
+	print("train\\infer " + "  ".join(f"{s:>8}" for s in spec.seeds.infer))
+	for train_seed, job in jobs.items():
+		if job["status"] != "completed":
+			print(f"{train_seed:>11}   FAILED (see the results file)")
+			continue
+		row = "  ".join(
+			f"{job['metrics'][str(s)][metric]:8.4f}" for s in spec.seeds.infer
+		)
+		print(f"{train_seed:>11} {row}   ckpt={job['checkpoint_hash']}")
 
 
-def main(config_path: str) -> None:
-    # 1) Validation: the user's mistake, detected BEFORE anything runs -> stop.
-    try:
-        spec = Spec.from_yaml(config_path)
-        adapter = load_adapter(spec.adapter)
-        adapter.manifest.validate_spec(spec)          # manifest-level checks
-    except (ValidationError, ValueError, ImportError, yaml.YAMLError, FileNotFoundError) as e:
-        sys.exit(f"Invalid spec file:\n{e}")
+def main(argv: list[str] | None = None) -> None:
+	parser = argparse.ArgumentParser(description=__doc__)
+	default_config = Path(__file__).resolve().parents[2] / "config.yaml"
+	parser.add_argument(
+		"config_path",
+		nargs="?",
+		default=str(default_config),
+		help="Path to the experiment YAML (default: config.yaml at repo root)",
+	)
+	parser.add_argument(
+		"--adaptive",
+		action="store_true",
+		help="Enable Case-1 adaptive training-seed sampling",
+	)
+	parser.add_argument("--min-seeds", type=int, default=2)
+	parser.add_argument("--max-seeds", type=int, default=None)
+	parser.add_argument("--batch-size", type=int, default=2)
+	parser.add_argument(
+		"--stability-threshold",
+		type=float,
+		default=0.05,
+		help="Max relative std (std/mean) that still counts as stable",
+	)
+	args = parser.parse_args(argv)
 
-    # 2) + 3) One job per train seed, each result saved in its own file.
-    out_dir = Path("results") / Path(config_path).stem
-    out_dir.mkdir(parents=True, exist_ok=True)
-    jobs = {}
-    for train_seed in spec.seeds.train:
-        job = run_job(adapter, spec, train_seed)      # never raises
-        path = out_dir / f"seed{train_seed}.json"
-        path.write_text(json.dumps(job, indent=2))
-        print(f"seed {train_seed}: {job['status']} -> {path}")
-        jobs[train_seed] = job
+	try:
+		spec = Spec.from_yaml(args.config_path)
+		adapter = load_adapter(spec.adapter)
+		adapter.manifest.validate_spec(spec)
+	except (ValidationError, ValueError, ImportError, yaml.YAMLError, FileNotFoundError) as e:
+		sys.exit(f"Invalid spec file:\n{e}")
 
-    # 4) Display
-    print_matrix(spec, jobs)
+	out_dir = Path("results") / Path(args.config_path).stem
+	stopping = None
+	if args.adaptive:
+		stopping = StoppingConfig(
+			min_seeds=args.min_seeds,
+			max_seeds=args.max_seeds,
+			batch_size=args.batch_size,
+			stability_threshold=args.stability_threshold,
+		)
+
+	summary = run_local_experiment(
+		adapter,
+		spec,
+		out_dir,
+		stopping=stopping,
+	)
+
+	for train_seed in summary["seeds_run"]:
+		job = summary["jobs"][train_seed]
+		print(f"seed {train_seed}: {job['status']} -> {out_dir / f'seed{train_seed}.json'}")
+
+	print_matrix(spec, summary["jobs"])
+	print(
+		f"\nScheduler stop: {summary['stop_info'].get('reason')} "
+		f"(seeds_run={summary['seeds_run']})"
+	)
 
 
 if __name__ == "__main__":
-    if len(sys.argv) > 2:
-        sys.exit(__doc__)
-    default_config = Path(__file__).resolve().parents[2] / "config.yaml"
-    main(sys.argv[1] if len(sys.argv) == 2 else str(default_config))
+	main()
