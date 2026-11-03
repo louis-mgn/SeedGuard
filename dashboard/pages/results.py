@@ -30,14 +30,31 @@ if failed:
 if not done:
     st.stop()
 
-#Metric selector
-metric = st.selectbox("Metric", list(next(iter(done[0]["metrics"].values()))))
+# Metric selector
+metric_names = sorted(
+    {
+        name
+        for job in done
+        for values in job.get("metrics", {}).values()
+        for name in values
+    }
+)
+if not metric_names:
+    st.info("No metric values found in completed jobs.")
+    st.stop()
+
+metric = st.selectbox("Metric", metric_names)
 
 #Matrix
 st.subheader("Seed matrix")
 
 matrix = pd.DataFrame.from_dict(
-    {job["train_seed"]: {seed: values[metric] for seed, values in job["metrics"].items()} for job in done},
+    {
+        job["train_seed"]: {
+            seed: values.get(metric) for seed, values in job["metrics"].items()
+        }
+        for job in done
+    },
     orient="index",
 )
 matrix.index.name = "train seed"
@@ -45,8 +62,9 @@ matrix.index.name = "train seed"
 st.dataframe(matrix)
 
 #Results
-if matrix.size >= 2:
-    summary = summarize(matrix.to_numpy().ravel().tolist())
+summary_values = [value for value in matrix.to_numpy().ravel().tolist() if pd.notna(value)]
+if len(summary_values) >= 2:
+    summary = summarize(summary_values)
     st.subheader("Results")
     mean, std, spread, stable = st.columns(4)
     mean.metric("Mean", f"{summary['mean']:.4f}")
