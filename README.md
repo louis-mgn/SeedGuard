@@ -49,6 +49,14 @@ poetry run python -m src.api.main YOUR_CONFIG.yaml
 ```
 
 
+## Dashboard
+
+```bash
+poetry run python -m streamlit run dashboard/app.py
+```
+
+It opens in the browser and shows the results saved in `results/`. Run it from the project root.
+
 ## Poetry
 
 The pre-commit hook uses Poetry to check Python syntax and run the unit tests. The commit-msg hook enforces Conventional Commit subjects, such as `feat(metrics): add precision`. The pre-push hook blocks pushes directly to `main`; push to a feature branch and open a pull request instead. The hooks only run after you turn them on (see Setup).
