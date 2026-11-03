@@ -1,0 +1,89 @@
+default_install_hook_types:
+  - pre-commit
+  - commit-msg
+repos:
+  - repo: https://github.com/commitizen-tools/commitizen
+    rev: v4.16.4
+    hooks:
+      - id: commitizen
+        name: "🌳 git · Validate commit message"
+        stages: [commit-msg]
+        additional_dependencies: ["cz-conventional-gitmoji"]
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v6.0.0
+    hooks:
+      - id: check-merge-conflict
+        name: "🌳 git · Detect conflict markers"
+      - id: forbid-new-submodules
+        name: "🌳 git · Prevent submodule creation"
+      - id: no-commit-to-branch
+        name: "🌳 git · Protect main branches"
+        args: ["--branch", "main", "--branch", "master"]
+      - id: check-yaml
+        name: "🔍 lint · Check YAML"
+      - id: end-of-file-fixer
+        name: "🔍 lint · End of file fixer"
+      - id: trailing-whitespace
+        name: "🔍 lint · Trailing whitespace"
+      - id: debug-statements
+        name: "🔍 lint · Debug statements"
+      - id: check-symlinks
+        name: "🔍 lint · Check symlinks"
+      - id: check-case-conflict
+        name: "🔍 lint · Check case conflict"
+      - id: check-docstring-first
+        name: "🔍 lint · Check docstring first"
+      - id: check-json
+        name: "🔍 lint · Check JSON"
+        exclude: ^frontend/tsconfig.*\.json$
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    rev: v0.15.20
+    hooks:
+      - id: ruff-check
+        name: "🐍 python · Lint and perform safe auto-fixes with Ruff"
+        args: ["--fix"]
+      - id: ruff-format
+        name: "🐍 python · Ruff format"
+  - repo: local
+    hooks:
+      - id: control-handshake-docs
+        name: "📝 docs · Regenerate control handshake diagrams"
+        description: "Keeps docs/control_handshake.md + docs/sphinx/_generated/*.mmd in sync with common/control_handshake.py"
+        entry: poetry run python -m tools.write_control_handshake_docs
+        language: system
+        pass_filenames: false
+        files: ^(common/control_handshake\.py|tools/write_control_handshake_docs\.py|docs/control_handshake\.md|docs/sphinx/_generated/control_handshake\.mmd)$
+  - repo: https://github.com/gitleaks/gitleaks
+    rev: v8.30.0
+    hooks:
+      - id: gitleaks
+        name: "🔒 security · Detect hardcoded secrets"
+        stages: [manual]
+  - repo: https://github.com/henryiii/validate-pyproject-schema-store
+    rev: "2026.07.17"
+    hooks:
+      - id: validate-pyproject
+        name: "🐍 python · Validate pyproject.toml"
+  - repo: https://github.com/hukkin/mdformat
+    rev: 1.0.0
+    hooks:
+      - id: mdformat
+        name: "📝 markdown · Format markdown"
+        stages: [manual]
+        additional_dependencies:
+          - mdformat-gfm # GitHub-Flavored Markdown support
+          - mdformat-ruff # Python code formatting
+          - mdformat-frontmatter # YAML frontmatter support
+          - ruff # Required for mdformat-ruff
+  # STRICT
+  - repo: https://github.com/shellcheck-py/shellcheck-py
+    rev: v0.11.0.1
+    hooks:
+      - id: shellcheck
+        name: "🐚 shell · Lint shell scripts"
+  # STRICT
+  - repo: https://github.com/openstack/bashate
+    rev: 2.1.1
+    hooks:
+      - id: bashate
+        name: "🐚 shell · Check shell script code style"
