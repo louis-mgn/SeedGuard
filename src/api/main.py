@@ -1,23 +1,15 @@
-"""
-Local backend entrypoint.
+"""FastAPI application for running SeedGuard experiments.
 
-Validates the YAML, then hands the seed loop to the local scheduler backend.
-(The scheduler decides which train seeds to run; the runner executes one job.)
-
-Usage:  python -m src.api.main [config.yaml]
-
-Optional adaptive Case-1 sampling (min/max seeds + stability):
-  python -m src.api.main config.yaml --adaptive
-  python -m src.api.main config.yaml --adaptive --min-seeds 2 --batch-size 2
+Run with ``uvicorn src.api.main:app --reload`` or ``python -m src.api.main``.
 """
 from __future__ import annotations
 
-import argparse
-import sys
 from pathlib import Path
+from typing import Any
 
 import yaml
-from pydantic import ValidationError
+from fastapi import FastAPI, HTTPException
+from pydantic import BaseModel, Field, ValidationError
 
 from runner.run import load_adapter
 from src.scheduler.backends.local import run_local_experiment
@@ -25,79 +17,56 @@ from src.scheduler.stopping import StoppingConfig
 from src.spec.schema import Spec
 
 
-def print_matrix(spec: Spec, jobs: dict) -> None:
-	metric = spec.metrics[0]
-	print(f"\nSeed matrix for {metric} (rows = train seeds, columns = infer seeds)")
-	print("train\\infer " + "  ".join(f"{s:>8}" for s in spec.seeds.infer))
-	for train_seed, job in jobs.items():
-		if job["status"] != "completed":
-			print(f"{train_seed:>11}   FAILED (see the results file)")
-			continue
-		row = "  ".join(
-			f"{job['metrics'][str(s)][metric]:8.4f}" for s in spec.seeds.infer
-		)
-		print(f"{train_seed:>11} {row}   ckpt={job['checkpoint_hash']}")
+app = FastAPI(title="SeedGuard API", version="1.0.0")
+DEFAULT_CONFIG = Path(__file__).resolve().parents[2] / "config.yaml"
 
 
-def main(argv: list[str] | None = None) -> None:
-	parser = argparse.ArgumentParser(description=__doc__)
-	default_config = Path(__file__).resolve().parents[2] / "config.yaml"
-	parser.add_argument(
-		"config_path",
-		nargs="?",
-		default=str(default_config),
-		help="Path to the experiment YAML (default: config.yaml at repo root)",
+class ExperimentRequest(BaseModel):
+	config_path: str = Field(
+		default=str(DEFAULT_CONFIG),
+		description="Path to the experiment YAML file.",
 	)
-	parser.add_argument(
-		"--adaptive",
-		action="store_true",
-		help="Enable Case-1 adaptive training-seed sampling",
-	)
-	parser.add_argument("--min-seeds", type=int, default=2)
-	parser.add_argument("--max-seeds", type=int, default=None)
-	parser.add_argument("--batch-size", type=int, default=2)
-	parser.add_argument(
-		"--stability-threshold",
-		type=float,
-		default=0.05,
-		help="Max relative std (std/mean) that still counts as stable",
-	)
-	args = parser.parse_args(argv)
+	adaptive: bool = False
+	min_seeds: int = Field(default=2, ge=1)
+	max_seeds: int | None = Field(default=None, ge=1)
+	batch_size: int = Field(default=2, ge=1)
+	stability_threshold: float = Field(default=0.05, ge=0)
 
+
+@app.get("/health")
+def health() -> dict[str, str]:
+	return {"status": "ok"}
+
+
+@app.post("/experiments")
+def run_experiment(request: ExperimentRequest) -> dict[str, Any]:
 	try:
-		spec = Spec.from_yaml(args.config_path)
+		spec = Spec.from_yaml(request.config_path)
 		adapter = load_adapter(spec.adapter)
 		adapter.manifest.validate_spec(spec)
-	except (ValidationError, ValueError, ImportError, yaml.YAMLError, FileNotFoundError) as e:
-		sys.exit(f"Invalid spec file:\n{e}")
+	except (ValidationError, ValueError, ImportError, yaml.YAMLError, FileNotFoundError) as error:
+		raise HTTPException(status_code=422, detail=f"Invalid spec file: {error}") from error
 
-	out_dir = Path("results") / Path(args.config_path).stem
 	stopping = None
-	if args.adaptive:
+	if request.adaptive:
+		if request.max_seeds is not None and request.max_seeds < request.min_seeds:
+			raise HTTPException(
+				status_code=422,
+				detail="max_seeds must be greater than or equal to min_seeds.",
+			)
 		stopping = StoppingConfig(
-			min_seeds=args.min_seeds,
-			max_seeds=args.max_seeds,
-			batch_size=args.batch_size,
-			stability_threshold=args.stability_threshold,
+			min_seeds=request.min_seeds,
+			max_seeds=request.max_seeds,
+			batch_size=request.batch_size,
+			stability_threshold=request.stability_threshold,
 		)
 
-	summary = run_local_experiment(
-		adapter,
-		spec,
-		out_dir,
-		stopping=stopping,
-	)
-
-	for train_seed in summary["seeds_run"]:
-		job = summary["jobs"][train_seed]
-		print(f"seed {train_seed}: {job['status']} -> {out_dir / f'seed{train_seed}.json'}")
-
-	print_matrix(spec, summary["jobs"])
-	print(
-		f"\nScheduler stop: {summary['stop_info'].get('reason')} "
-		f"(seeds_run={summary['seeds_run']})"
-	)
+	out_dir = Path("results") / Path(request.config_path).stem
+	summary = run_local_experiment(adapter, spec, out_dir, stopping=stopping)
+	return {"output_dir": str(out_dir), **summary}
 
 
 if __name__ == "__main__":
-	main()
+	import uvicorn
+
+	uvicorn.run(app, host="127.0.0.1", port=8000)
