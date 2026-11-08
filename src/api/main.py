@@ -4,6 +4,8 @@ Run with ``uvicorn src.api.main:app --reload`` or ``python -m src.api.main``.
 """
 from __future__ import annotations
 
+import importlib
+from dataclasses import asdict
 from pathlib import Path
 from typing import Any
 
@@ -36,6 +38,46 @@ class ExperimentRequest(BaseModel):
 @app.get("/health")
 def health() -> dict[str, str]:
 	return {"status": "ok"}
+
+
+ADAPTERS_DIR = Path(__file__).resolve().parents[1] / "adapters"
+
+
+def list_adapters() -> list[str]:
+	"""Looks at everything iin src/adapter and asks if theres a file called manifest.py, e.g. "dummy"."""
+	return sorted(p.name for p in ADAPTERS_DIR.iterdir() if (p / "manifest.py").is_file())
+
+
+def load_manifest(name: str):
+	"""Returns the adapters manifest, give it a name e.g. "dummy" and it returns models, allowed settings and metrics
+	Give it a name, e.g. "dummy". Raises ValueError if the adapter doesnt exist."""
+	if name not in list_adapters():
+		raise ValueError(f"Unknown adapter {name!r}. Available: {list_adapters()}")
+	return importlib.import_module(f"src.adapters.{name}.manifest").MANIFEST
+
+
+@app.get("/adapters")
+def get_adapters() -> dict[str, Any]:
+	return {"adapters": list_adapters()}
+
+
+@app.get("/adapters/{name}")
+def get_adapter(name: str) -> dict[str, Any]:
+	try:
+		return asdict(load_manifest(name))
+	except ValueError as error:
+		raise HTTPException(status_code=404, detail=str(error)) from error
+
+
+@app.post("/specs/validate")
+def check_spec(spec: dict[str, Any]) -> dict[str, Any]:
+	"""Say if a spec is valid, without running it. Always returns 200."""
+	try:
+		parsed = Spec.model_validate(spec)
+		load_manifest(parsed.adapter).validate_spec(parsed)
+	except ValueError as error:  # pydantic's ValidationError is a ValueError too
+		return {"valid": False, "error": str(error)}
+	return {"valid": True}
 
 
 @app.post("/experiments")
