@@ -1,0 +1,13 @@
+adapter: ecr
+backbone: ecr
+dataset: redial
+
+hyperparameters:
+  max_train_steps: 20
+  context_mask: 0
+
+seeds:
+  train: [1, 2]
+  infer: [0]
+
+metrics: [recall@1, recall@10, recall@50, recall_true@10, ndcg@10, mrr@10, auc]
