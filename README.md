@@ -17,9 +17,15 @@ git config core.hooksPath .githooks
 
 ## Run
 
+Start the API from the project root:
+
 ```bash
 poetry run python -m src.api.main
 ```
+
+The API listens on `http://127.0.0.1:8000`. Interactive endpoint documentation
+is available at `http://127.0.0.1:8000/docs`.
+
 By default, config is set to `config.yaml`.
 It picks the adapter, backbone, dataset, seeds, metrics and hyperparameters. 
 

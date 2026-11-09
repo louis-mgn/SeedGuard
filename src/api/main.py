@@ -5,6 +5,7 @@ Run with ``uvicorn src.api.main:app --reload`` or ``python -m src.api.main``.
 from __future__ import annotations
 
 import importlib
+import json
 from dataclasses import asdict
 from pathlib import Path
 from typing import Any
@@ -12,6 +13,7 @@ from typing import Any
 import yaml
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel, Field, ValidationError
+from src.stats.stability import summarize
 
 from runner.run import load_adapter
 from src.scheduler.backends.local import run_local_experiment
@@ -20,7 +22,9 @@ from src.spec.schema import Spec
 
 
 app = FastAPI(title="SeedGuard API", version="1.0.0")
-DEFAULT_CONFIG = Path(__file__).resolve().parents[2] / "config.yaml"
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
+DEFAULT_CONFIG = PROJECT_ROOT / "config.yaml"
+RESULTS_DIR = PROJECT_ROOT / "results"
 
 
 class ExperimentRequest(BaseModel):
@@ -33,11 +37,6 @@ class ExperimentRequest(BaseModel):
 	max_seeds: int | None = Field(default=None, ge=1)
 	batch_size: int = Field(default=2, ge=1)
 	stability_threshold: float = Field(default=0.05, ge=0)
-
-
-@app.get("/health")
-def health() -> dict[str, str]:
-	return {"status": "ok"}
 
 
 ADAPTERS_DIR = Path(__file__).resolve().parents[1] / "adapters"
@@ -58,11 +57,27 @@ def load_manifest(name: str):
 
 @app.get("/adapters")
 def get_adapters() -> dict[str, Any]:
+	"""List adapter identifiers available in the project.
+
+	Returns:
+		An ``adapters`` array of adapter names.
+	"""
 	return {"adapters": list_adapters()}
 
 
 @app.get("/adapters/{name}")
 def get_adapter(name: str) -> dict[str, Any]:
+	"""Return the manifest describing an adapter.
+
+	Args:
+		name: Adapter identifier, matching a directory under ``src/adapters``.
+
+	Returns:
+		The adapter manifest, including its supported models, settings, and metrics.
+
+	Raises:
+		HTTPException: If no adapter with this name is available (404).
+	"""
 	try:
 		return asdict(load_manifest(name))
 	except ValueError as error:
@@ -71,17 +86,40 @@ def get_adapter(name: str) -> dict[str, Any]:
 
 @app.post("/specs/validate")
 def check_spec(spec: dict[str, Any]) -> dict[str, Any]:
-	"""Say if a spec is valid, without running it. Always returns 200."""
+	"""Validate an experiment specification without running it.
+
+	Args:
+		spec: Experiment specification as a JSON object.
+
+	Returns:
+		An object with ``valid`` set to true when the specification is valid.
+
+	Raises:
+		HTTPException: If the specification is invalid (422), with the validation
+			error in the response detail.
+	"""
 	try:
 		parsed = Spec.model_validate(spec)
 		load_manifest(parsed.adapter).validate_spec(parsed)
 	except ValueError as error:  # pydantic's ValidationError is a ValueError too
-		return {"valid": False, "error": str(error)}
+		raise HTTPException(status_code=422, detail=str(error)) from error
 	return {"valid": True}
 
 
-@app.post("/experiments")
+@app.post("/experiment/run")
 def run_experiment(request: ExperimentRequest) -> dict[str, Any]:
+	"""Run an experiment and save one result file per training seed.
+
+	Args:
+		request: Configuration path and optional adaptive seed-stopping settings.
+
+	Returns:
+		The output directory and scheduler summary, including jobs and seeds run.
+
+	Raises:
+		HTTPException: If the configuration is invalid (422), or adaptive seed
+			limits are inconsistent (422).
+	"""
 	try:
 		spec = Spec.from_yaml(request.config_path)
 		adapter = load_adapter(spec.adapter)
@@ -106,6 +144,156 @@ def run_experiment(request: ExperimentRequest) -> dict[str, Any]:
 	out_dir = Path("results") / Path(request.config_path).stem
 	summary = run_local_experiment(adapter, spec, out_dir, stopping=stopping)
 	return {"output_dir": str(out_dir), **summary}
+
+
+@app.get("/experiment")
+def get_experiments() -> dict[str, list[str]]:
+	"""List experiment result directories.
+
+	Returns:
+		An ``experiments`` array containing the names of directories under the
+		results directory. Returns an empty array if the results directory does
+		not exist.
+	"""
+	experiments = (
+		sorted(path.name for path in RESULTS_DIR.iterdir() if path.is_dir())
+		if RESULTS_DIR.is_dir()
+		else []
+	)
+	return {"experiments": experiments}
+
+
+@app.get("/experiment/{experiment_id}")
+def get_experiment(experiment_id: str) -> dict[str, Any]:
+	"""Return an experiment's aggregate status and metric stability summaries.
+
+	Completed job results are read from ``seed*.json`` files in the experiment
+	directory. Each metric summary is calculated over all available inference
+	seed values across completed jobs. Stability uses the default relative
+	standard-deviation threshold from :func:`src.stats.stability.summarize`.
+
+	Args:
+		experiment_id: Name of an experiment directory under the results directory.
+
+	Returns:
+		An object containing the experiment ``id``, aggregate ``status``
+		(``not_started``, ``completed``, ``failed``, or ``in_progress``), and a
+		``stability`` mapping from metric names to ``mean``, ``std``, and
+		``stable`` values. If fewer than two values are available for a metric,
+		``std`` and ``stable`` are null.
+
+	Raises:
+		HTTPException: If the experiment does not exist (404), or a result file
+			cannot be read or does not contain a JSON object (500).
+	"""
+	if experiment_id in {".", ".."} or Path(experiment_id).name != experiment_id:
+		raise HTTPException(status_code=404, detail="Experiment not found.")
+
+	experiment_dir = RESULTS_DIR / experiment_id
+	if not experiment_dir.is_dir():
+		raise HTTPException(status_code=404, detail="Experiment not found.")
+
+	jobs = []
+	for result_file in sorted(experiment_dir.glob("seed*.json")):
+		try:
+			with result_file.open() as file:
+				job = json.load(file)
+		except (OSError, json.JSONDecodeError) as error:
+			raise HTTPException(
+				status_code=500,
+				detail=f"Could not read experiment result {result_file.name}: {error}",
+			) from error
+		if not isinstance(job, dict):
+			raise HTTPException(
+				status_code=500,
+				detail=f"Experiment result {result_file.name} must contain a JSON object.",
+			)
+		jobs.append(job)
+
+	statuses = [job.get("status") for job in jobs]
+	if not statuses:
+		status = "not_started"
+	elif "failed" in statuses:
+		status = "failed"
+	elif all(job_status == "completed" for job_status in statuses):
+		status = "completed"
+	else:
+		status = "in_progress"
+
+	values_by_metric: dict[str, list[float]] = {}
+	for job in jobs:
+		if job.get("status") != "completed":
+			continue
+		metrics = job.get("metrics")
+		if not isinstance(metrics, dict):
+			continue
+		for inference_metrics in metrics.values():
+			if not isinstance(inference_metrics, dict):
+				continue
+			for metric, value in inference_metrics.items():
+				if isinstance(value, (int, float)) and not isinstance(value, bool):
+					values_by_metric.setdefault(metric, []).append(float(value))
+
+	stability: dict[str, dict[str, float | bool | None]] = {}
+	for metric, values in sorted(values_by_metric.items()):
+		if len(values) >= 2:
+			summary = summarize(values)
+			stability[metric] = {
+				"mean": summary["mean"],
+				"std": summary["std"],
+				"stable": summary["stable"],
+			}
+		else:
+			stability[metric] = {
+				"mean": values[0] if values else None,
+				"std": None,
+				"stable": None,
+			}
+
+	return {"id": experiment_id, "status": status, "stability": stability}
+
+
+@app.get("/experiments/{experiment_id}/jobs")
+def get_experiment_jobs(experiment_id: str) -> dict[str, Any]:
+	"""Return the per-training-seed result records for an experiment.
+
+	Args:
+		experiment_id: Name of an experiment directory under the results directory.
+
+	Returns:
+		An object containing ``experiment_id`` and a ``jobs`` array. Jobs are
+		loaded from the matching ``seed*.json`` files in sorted filename order.
+
+	Raises:
+		HTTPException: If the experiment does not exist (404), or a result file
+			cannot be read or does not contain a JSON object (500).
+	"""
+	if experiment_id in {".", ".."} or Path(experiment_id).name != experiment_id:
+		raise HTTPException(status_code=404, detail="Experiment not found.")
+
+	experiment_dir = RESULTS_DIR / experiment_id
+	if experiment_dir.is_symlink() or not experiment_dir.is_dir():
+		raise HTTPException(status_code=404, detail="Experiment not found.")
+
+	jobs = []
+	for result_file in sorted(experiment_dir.glob("seed*.json")):
+		try:
+			with result_file.open() as file:
+				job = json.load(file)
+		except (OSError, json.JSONDecodeError) as error:
+			raise HTTPException(
+				status_code=500,
+				detail=f"Could not read experiment result {result_file.name}: {error}",
+			) from error
+		if not isinstance(job, dict):
+			raise HTTPException(
+				status_code=500,
+				detail=f"Experiment result {result_file.name} must contain a JSON object.",
+			)
+		jobs.append(job)
+
+	return {"experiment_id": experiment_id, "jobs": jobs}
+
 
 
 if __name__ == "__main__":
