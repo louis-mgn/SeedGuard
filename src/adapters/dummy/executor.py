@@ -51,7 +51,7 @@ class DummyAdapter(Adapter):
 
     def _evaluate(self, result, infer_seed, metrics):
         hp = result.spec.hyperparameters
-        k, noise = int(hp.get("infer_samples", 20)), hp.get("infer_noise", 0.1)
+        k, noise = int(hp.get("infer_samples", 20)), hp.get("infer_noise", 0) #0.1 to have inference variation 
 
         X, y = data.load_dataset()
         _, _, te, _ = data.make_split(result.split_seed, len(X))
