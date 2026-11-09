@@ -18,6 +18,7 @@ git config core.hooksPath .githooks
 ## Run
 
 ```bash
+poetry run python -m src.api.main config.yaml --adaptive --min-seeds 2 --batch-size 2
 poetry run python -m src.api.main
 ```
 By default, config is set to `config.yaml`.
@@ -26,6 +27,19 @@ It picks the adapter, backbone, dataset, seeds, metrics and hyperparameters.
 The dummy adapter ignores `dataset` and uses generated data.
 
 Results of a run are saved in `results/<config name>/`, one JSON file per training seed.
+
+The additional arguments are temporary, should be included either in the adapter or the YAML input file
+
+## Run tests
+
+```bash 
+# to run all tests
+poetry run python -m pytest tests/ -v
+
+# to run specific test examples 
+poetry run python -m unittest tests.test_dummy_adapter -v
+poetry run python -m unittest tests.test_scheduler -v
+```
 
 ## Run a single job
 Run a single job (one training seed), for example inside a container:
