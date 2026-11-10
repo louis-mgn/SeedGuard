@@ -10,6 +10,7 @@ Optional adaptive Case-1 sampling (min/max seeds + stability):
   python -m src.api.main config.yaml --adaptive
   python -m src.api.main config.yaml --adaptive --min-seeds 2 --batch-size 2
 """
+
 from __future__ import annotations
 
 import argparse
@@ -27,64 +28,72 @@ from src.spec.schema import Spec
 
 
 def main(argv: list[str] | None = None) -> None:
-	parser = argparse.ArgumentParser(description=__doc__)
-	default_config = Path(__file__).resolve().parents[2] / "config.yaml"
-	parser.add_argument(
-		"config_path",
-		nargs="?",
-		default=str(default_config),
-		help="Path to the experiment YAML (default: config.yaml at repo root)",
-	)
-	parser.add_argument(
-		"--adaptive",
-		action="store_true",
-		help="Enable Case-1 adaptive training-seed sampling",
-	)
-	parser.add_argument("--min-seeds", type=int, default=2)
-	parser.add_argument("--max-seeds", type=int, default=None)
-	parser.add_argument("--batch-size", type=int, default=2)
-	parser.add_argument(
-		"--stability-threshold",
-		type=float,
-		default=0.05,
-		help="Max relative std (std/mean) that still counts as stable",
-	)
-	args = parser.parse_args(argv)
+    parser = argparse.ArgumentParser(description=__doc__)
+    default_config = Path(__file__).resolve().parents[2] / "config.yaml"
+    parser.add_argument(
+        "config_path",
+        nargs="?",
+        default=str(default_config),
+        help="Path to the experiment YAML (default: config.yaml at repo root)",
+    )
+    parser.add_argument(
+        "--adaptive",
+        action="store_true",
+        help="Enable Case-1 adaptive training-seed sampling",
+    )
+    parser.add_argument("--min-seeds", type=int, default=2)
+    parser.add_argument("--max-seeds", type=int, default=None)
+    parser.add_argument("--batch-size", type=int, default=2)
+    parser.add_argument(
+        "--stability-threshold",
+        type=float,
+        default=0.05,
+        help="Max relative std (std/mean) that still counts as stable",
+    )
+    args = parser.parse_args(argv)
 
-	try:
-		spec = Spec.from_yaml(args.config_path)
-		adapter = load_adapter(spec.adapter)
-		adapter.manifest.validate_spec(spec)
-	except (ValidationError, ValueError, ImportError, yaml.YAMLError, FileNotFoundError) as e:
-		sys.exit(f"Invalid spec file:\n{e}")
+    try:
+        spec = Spec.from_yaml(args.config_path)
+        adapter = load_adapter(spec.adapter)
+        adapter.manifest.validate_spec(spec)
+    except (
+        ValidationError,
+        ValueError,
+        ImportError,
+        yaml.YAMLError,
+        FileNotFoundError,
+    ) as e:
+        sys.exit(f"Invalid spec file:\n{e}")
 
-	out_dir = Path("results") / Path(args.config_path).stem
-	stopping = None
-	if args.adaptive:
-		stopping = StoppingConfig(
-			min_seeds=args.min_seeds,
-			max_seeds=args.max_seeds,
-			batch_size=args.batch_size,
-			stability_threshold=args.stability_threshold,
-		)
+    out_dir = Path("results") / Path(args.config_path).stem
+    stopping = None
+    if args.adaptive:
+        stopping = StoppingConfig(
+            min_seeds=args.min_seeds,
+            max_seeds=args.max_seeds,
+            batch_size=args.batch_size,
+            stability_threshold=args.stability_threshold,
+        )
 
-	summary = run_local_experiment(
-		adapter,
-		spec,
-		out_dir,
-		stopping=stopping,
-	)
+    summary = run_local_experiment(
+        adapter,
+        spec,
+        out_dir,
+        stopping=stopping,
+    )
 
-	for train_seed in summary["seeds_run"]:
-		job = summary["jobs"][train_seed]
-		print(f"seed {train_seed}: {job['status']} -> {out_dir / f'seed{train_seed}.json'}")
+    for train_seed in summary["seeds_run"]:
+        job = summary["jobs"][train_seed]
+        print(
+            f"seed {train_seed}: {job['status']} -> {out_dir / f'seed{train_seed}.json'}"
+        )
 
-	print_matrix(spec, summary["jobs"])
-	print(
-		f"\nScheduler stop: {summary['stop_info'].get('reason')} "
-		f"(seeds_run={summary['seeds_run']})"
-	)
+    print_matrix(spec, summary["jobs"])
+    print(
+        f"\nScheduler stop: {summary['stop_info'].get('reason')} "
+        f"(seeds_run={summary['seeds_run']})"
+    )
 
 
 if __name__ == "__main__":
-	main()
+    main()

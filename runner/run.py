@@ -9,6 +9,7 @@ Two ways to use it:
   - imported:         from runner.run_job import load_adapter, run_job
   - container entry:  python -m runner.run_job spec.yaml --train-seed 1 --out /out/seed1.json
 """
+
 import argparse
 import importlib
 import json
@@ -40,9 +41,13 @@ def run_job(adapter: Adapter, spec: Spec, train_seed: int) -> dict:
             split_hash=trained.split_hash,
             stopped_early=trained.stopped_early,
             learning_curve=trained.learning_curve,
-            metrics={str(infer_seed): adapter.evaluate(trained, infer_seed, spec.metrics)
-                     for infer_seed in spec.seeds.infer},      # str: same keys as in the JSON file
-            determinism=adapter.check_determinism(trained, spec.seeds.infer[0], spec.metrics),
+            metrics={
+                str(infer_seed): adapter.evaluate(trained, infer_seed, spec.metrics)
+                for infer_seed in spec.seeds.infer
+            },  # str: same keys as in the JSON file
+            determinism=adapter.check_determinism(
+                trained, spec.seeds.infer[0], spec.metrics
+            ),
             fingerprint=adapter.fingerprint(),
         )
     except Exception:
@@ -51,7 +56,8 @@ def run_job(adapter: Adapter, spec: Spec, train_seed: int) -> dict:
     return result
 
 
-# =========== Alternative use 
+# =========== Alternative use
+
 
 def main():
     """Container entrypoint: run ONE job and write its result to --out."""
@@ -69,7 +75,9 @@ def main():
     out = Path(args.out)
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(result, indent=2))
-    sys.exit(0 if result["status"] == "completed" else 1)   # lets Slurm/Docker see the failure
+    sys.exit(
+        0 if result["status"] == "completed" else 1
+    )  # lets Slurm/Docker see the failure
 
 
 if __name__ == "__main__":

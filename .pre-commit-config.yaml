@@ -44,15 +44,6 @@ repos:
         args: ["--fix"]
       - id: ruff-format
         name: "🐍 python · Ruff format"
-  - repo: local
-    hooks:
-      - id: control-handshake-docs
-        name: "📝 docs · Regenerate control handshake diagrams"
-        description: "Keeps docs/control_handshake.md + docs/sphinx/_generated/*.mmd in sync with common/control_handshake.py"
-        entry: poetry run python -m tools.write_control_handshake_docs
-        language: system
-        pass_filenames: false
-        files: ^(common/control_handshake\.py|tools/write_control_handshake_docs\.py|docs/control_handshake\.md|docs/sphinx/_generated/control_handshake\.mmd)$
   - repo: https://github.com/gitleaks/gitleaks
     rev: v8.30.0
     hooks:
