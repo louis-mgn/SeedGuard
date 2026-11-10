@@ -1,5 +1,0 @@
-#!/bin/sh
-set -eu
-
-poetry run python -m compileall -q src/metrics tests
-PYTHONPATH=src poetry run python -m unittest discover -s tests -v

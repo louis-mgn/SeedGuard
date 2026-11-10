@@ -4,6 +4,7 @@ Used by the control plane (API) AND copied into every adapter image.
 
 Class Spec to be updated if we change the structure of the YAML input file
 """
+
 from __future__ import annotations
 
 from typing import Optional
@@ -17,7 +18,7 @@ class Seeds(BaseModel):
 
     train: list[int] = Field(min_length=1)
     infer: list[int] = Field(min_length=1)
-    split: int = 0          # one fixed split by default; a list could come later
+    split: int = 0  # one fixed split by default; a list could come later
 
     @field_validator("train", "infer")
     @classmethod
@@ -28,12 +29,12 @@ class Seeds(BaseModel):
 
 
 class Spec(BaseModel):
-    model_config = ConfigDict(extra="forbid")   # unknown key (typo) = error
+    model_config = ConfigDict(extra="forbid")  # unknown key (typo) = error
 
     adapter: str
     backbone: str
     dataset: str
-    data_path: Optional[str] = None             # only for custom/private data
+    data_path: Optional[str] = None  # only for custom/private data
     hyperparameters: dict[str, float | int] = Field(default_factory=dict)
     seeds: Seeds
     metrics: list[str] = Field(min_length=1)

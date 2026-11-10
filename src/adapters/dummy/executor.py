@@ -1,4 +1,12 @@
-import hashlib, os, platform, tempfile
+"""OPTIONAL FOR THE MOMENT
+# Where checkpoints go. In a container this must be a mounted folder,
+# otherwise the file disappears when the container exits.
+ARTIFACT_DIR = os.environ.get("SEEDGUARD_ARTIFACTS", tempfile.gettempdir())
+"""
+
+import hashlib
+import os
+import platform
 from pathlib import Path
 import numpy as np
 
@@ -6,14 +14,10 @@ from src.adapters.base import Adapter, TrainResult
 from .manifest import MANIFEST
 from . import data, seeds
 
-""" OPTIONAL FOR THE MOMENT 
-# Where checkpoints go. In a container this must be a mounted folder,
-# otherwise the file disappears when the container exits.
-ARTIFACT_DIR = os.environ.get("SEEDGUARD_ARTIFACTS", tempfile.gettempdir())
-"""
-# a local one to get results for unit test 
+# a local one to get results for unit test
 ROOT_DIR = Path(__file__).resolve().parents[3]
 ARTIFACT_DIR = ROOT_DIR / "artifacts"
+
 
 class DummyAdapter(Adapter):
     manifest = MANIFEST
@@ -27,55 +31,70 @@ class DummyAdapter(Adapter):
         tr, va, _, split_hash = data.make_split(split_seed, len(X))
         rngs = seeds.train_rngs(train_seed)
 
-        w = rngs["init"].normal(scale=scale, size=X.shape[1])   # SOURCE: init
+        w = rngs["init"].normal(scale=scale, size=X.shape[1])  # SOURCE: init
         curve, stopped = [], False
         for epoch in range(epochs):
-            order = rngs["batch_order"].permutation(tr)          # SOURCE: batch order
+            order = rngs["batch_order"].permutation(tr)  # SOURCE: batch order
             for i in range(0, len(order), bs):
-                b = order[i:i + bs]
+                b = order[i : i + bs]
                 grad = 2 * X[b].T @ (X[b] @ w - y[b]) / len(b)
                 w -= lr * grad
-            row = {"epoch": epoch,
-                   "train_mse": float(np.mean((X[tr] @ w - y[tr]) ** 2)),
-                   "val_mse": float(np.mean((X[va] @ w - y[va]) ** 2))}
+            row = {
+                "epoch": epoch,
+                "train_mse": float(np.mean((X[tr] @ w - y[tr]) ** 2)),
+                "val_mse": float(np.mean((X[va] @ w - y[va]) ** 2)),
+            }
             curve.append(row)
-            if on_epoch and on_epoch(epoch, row):                # partial results
+            if on_epoch and on_epoch(epoch, row):  # partial results
                 stopped = True
                 break
 
         ckpt_hash = hashlib.sha256(w.tobytes()).hexdigest()[:16]
         os.makedirs(ARTIFACT_DIR, exist_ok=True)
-        path = os.path.join(ARTIFACT_DIR, f"{ckpt_hash}.npy")    # named by its hash
+        path = os.path.join(ARTIFACT_DIR, f"{ckpt_hash}.npy")  # named by its hash
         np.save(path, w)
-        return TrainResult(path, ckpt_hash, split_hash, split_seed, spec, curve, stopped)
+        return TrainResult(
+            path, ckpt_hash, split_hash, split_seed, spec, curve, stopped
+        )
 
     def _evaluate(self, result, infer_seed, metrics):
         hp = result.spec.hyperparameters
-        k, noise = int(hp.get("infer_samples", 20)), hp.get("infer_noise", 0) #0.1 to have inference variation 
+        k, noise = (
+            int(hp.get("infer_samples", 20)),
+            hp.get("infer_noise", 0),
+        )  # 0.1 to have inference variation
 
         X, y = data.load_dataset()
         _, _, te, _ = data.make_split(result.split_seed, len(X))
         w = np.load(result.checkpoint_path)
         rng = seeds.infer_rng(infer_seed)
 
-        draws = k if (k > 0 and noise > 0) else 1          # noise off => deterministic
+        draws = k if (k > 0 and noise > 0) else 1  # noise off => deterministic
         out = {m: [] for m in metrics}
         for _ in range(draws):
-            wn = w + (rng.normal(scale=noise, size=w.shape) if draws > 1 else 0)  # SOURCE
+            wn = w + (
+                rng.normal(scale=noise, size=w.shape) if draws > 1 else 0
+            )  # SOURCE
             pred, true = X[te] @ wn, y[te]
             res = true - pred
-            vals = {"mse": np.mean(res ** 2), "mae": np.mean(np.abs(res)),
-                    "r2": 1 - np.sum(res ** 2) / np.sum((true - true.mean()) ** 2)}
+            vals = {
+                "mse": np.mean(res**2),
+                "mae": np.mean(np.abs(res)),
+                "r2": 1 - np.sum(res**2) / np.sum((true - true.mean()) ** 2),
+            }
             for m in metrics:
                 out[m].append(vals[m])
         return {m: float(np.mean(v)) for m, v in out.items()}
 
     def fingerprint(self):
         X, y = data.load_dataset()
-        return {"adapter": "toy", "numpy": np.__version__,
-                "python": platform.python_version(),
-                "dataset_hash": data.dataset_hash(X, y),
-                "gpu_determinism_flags": "n/a (CPU only)"}
+        return {
+            "adapter": "toy",
+            "numpy": np.__version__,
+            "python": platform.python_version(),
+            "dataset_hash": data.dataset_hash(X, y),
+            "gpu_determinism_flags": "n/a (CPU only)",
+        }
 
 
-ADAPTER = DummyAdapter   # convention: the runner finds the adapter through this name
+ADAPTER = DummyAdapter  # convention: the runner finds the adapter through this name
