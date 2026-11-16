@@ -3,9 +3,9 @@ from typing import Any
 
 
 class Evaluator(ABC):
-	"""Abstract base class for metric evaluators."""
+    """Abstract base class for metric evaluators."""
 
-	@abstractmethod
-	def compute(self, *args: Any, **kwargs: Any):
-		"""Compute a metric using the inputs required by its implementation."""
-		raise NotImplementedError
+    @abstractmethod
+    def compute(self, *args: Any, **kwargs: Any):
+        """Compute a metric using the inputs required by its implementation."""
+        raise NotImplementedError

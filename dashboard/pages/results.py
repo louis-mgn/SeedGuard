@@ -1,4 +1,5 @@
 """Results page: pick an experiment and look at its seed matrix and stability."""
+
 import json
 from pathlib import Path
 
@@ -12,16 +13,21 @@ RESULTS_DIR = Path(__file__).resolve().parents[2] / "results"
 
 st.title("Results")
 
-#Experiment selector
+# Experiment selector
 experiments = sorted(p.name for p in RESULTS_DIR.glob("*") if p.is_dir())
 if not experiments:
-    st.info("No results yet. Run an experiment first: `poetry run python -m src.api.main`")
+    st.info(
+        "No results yet. Run an experiment first: `poetry run python -m src.api.main`"
+    )
     st.stop()
 
 experiment = st.selectbox("Experiment", experiments)
 
-#Repopulate matrix based on experiment selector
-jobs = [json.loads(p.read_text()) for p in sorted((RESULTS_DIR / experiment).glob("seed*.json"))]
+# Repopulate matrix based on experiment selector
+jobs = [
+    json.loads(p.read_text())
+    for p in sorted((RESULTS_DIR / experiment).glob("seed*.json"))
+]
 done = [job for job in jobs if "metrics" in job]
 
 failed = [job["train_seed"] for job in jobs if "metrics" not in job]
@@ -45,7 +51,7 @@ if not metric_names:
 
 metric = st.selectbox("Metric", metric_names)
 
-#Matrix
+# Matrix
 st.subheader("Seed matrix")
 
 matrix = pd.DataFrame.from_dict(
@@ -61,8 +67,10 @@ matrix.index.name = "train seed"
 
 st.dataframe(matrix)
 
-#Results
-summary_values = [value for value in matrix.to_numpy().ravel().tolist() if pd.notna(value)]
+# Results
+summary_values = [
+    value for value in matrix.to_numpy().ravel().tolist() if pd.notna(value)
+]
 if len(summary_values) >= 2:
     summary = summarize(summary_values)
     st.subheader("Results")

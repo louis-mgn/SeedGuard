@@ -1,4 +1,4 @@
-"""  HAS TO BE LOOKED AGAIN, some issues with it 
+"""  HAS TO BE LOOKED AGAIN, some issues with it
 # Build from the PROJECT ROOT (the folder that contains seedguard/):
 #   docker build -f seedguard/adapters/dummy/Dockerfile -t seedguard-dummy .
 FROM python:3.12-slim

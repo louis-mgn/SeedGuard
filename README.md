@@ -11,9 +11,24 @@ poetry install
 
 Turn on the git hooks once per clone:
 ```bash
-chmod +x .githooks/*
-git config core.hooksPath .githooks
+poetry install
 ```
+
+### Set up Git hooks
+
+Enable the pre-commit and commit-msg hooks:
+
+```bash
+poetry run pre-commit install
+```
+
+`pre-commit` is already declared in `pyproject.toml`. If you are adding it to another project, add it as a development dependency with:
+
+```bash
+poetry add --dev pre-commit
+```
+
+The configured pre-commit hook checks staged files. The commit-msg hook enforces Conventional Commit subjects, such as `feat(metrics): add precision`.
 
 ## Run
 
@@ -28,7 +43,7 @@ The API listens on `http://127.0.0.1:8000`. Interactive endpoint documentation
 is available at `http://127.0.0.1:8000/docs`.
 
 By default, config is set to `config.yaml`.
-It picks the adapter, backbone, dataset, seeds, metrics and hyperparameters. 
+It picks the adapter, backbone, dataset, seeds, metrics and hyperparameters.
 
 The dummy adapter ignores `dataset` and uses generated data.
 
@@ -38,11 +53,11 @@ The additional arguments are temporary, should be included either in the adapter
 
 ## Run tests
 
-```bash 
+```bash
 # to run all tests
 poetry run python -m pytest tests/ -v
 
-# to run specific test examples 
+# to run specific test examples
 poetry run python -m unittest tests.test_dummy_adapter -v
 poetry run python -m unittest tests.test_scheduler -v
 ```
@@ -53,7 +68,7 @@ Run a single job (one training seed), for example inside a container:
 poetry run python -m runner.run tests/dummy_linear.yaml --train-seed 1 --out results/seed1.json
 ```
 
-For the poetry setup 
+For the poetry setup
 ```bash
 poetry run python -m src.api.main tests/dummy_linear.yaml
 ```

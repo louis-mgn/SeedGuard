@@ -1,9 +1,0 @@
-#!/bin/sh
-set -eu
-
-while read -r local_ref local_sha remote_ref remote_sha; do
-	if [ "$remote_ref" = "refs/heads/main" ]; then
-		printf 'Push rejected: pushing directly to main is not allowed. Push to a feature branch and open a pull request.\n' >&2
-		exit 1
-	fi
-done
