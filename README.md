@@ -32,10 +32,16 @@ The configured pre-commit hook checks staged files. The commit-msg hook enforces
 
 ## Run
 
+Start the API from the project root:
+
 ```bash
 poetry run python -m src.api.main config.yaml --adaptive --min-seeds 2 --batch-size 2
 poetry run python -m src.api.main
 ```
+
+The API listens on `http://127.0.0.1:8000`. Interactive endpoint documentation
+is available at `http://127.0.0.1:8000/docs`.
+
 By default, config is set to `config.yaml`.
 It picks the adapter, backbone, dataset, seeds, metrics and hyperparameters.
 
