@@ -18,6 +18,7 @@ from src.stats.stability import summarize
 from runner.run import load_adapter
 from src.scheduler.backends.local import run_local_experiment
 from src.scheduler.stopping import StoppingConfig
+from src.stats.matrix import print_matrix
 from src.spec.schema import Spec
 
 
