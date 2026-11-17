@@ -6,8 +6,6 @@ Run with ``uvicorn src.api.main:app --reload`` or ``python -m src.api.main``.
 from __future__ import annotations
 
 import importlib
-import json
-import re
 from dataclasses import asdict
 from pathlib import Path
 from typing import Any
@@ -18,6 +16,7 @@ from pydantic import BaseModel, Field, ValidationError
 from src.stats.stability import summarize
 
 from runner.run import load_adapter
+from src.db import connect, get_jobs, list_experiments, save_experiment, save_jobs
 from src.scheduler.backends.local import run_local_experiment
 from src.scheduler.stopping import StoppingConfig
 from src.spec.schema import Spec
@@ -30,7 +29,6 @@ RESULTS_DIR = PROJECT_ROOT / "results"
 
 class ExperimentRequest(BaseModel):
     config: str
-    name: str | None = None
     adaptive: bool = False
     min_seeds: int = Field(default=2, ge=1)
     max_seeds: int | None = Field(default=None, ge=1)
@@ -154,40 +152,39 @@ def run_experiment(request: ExperimentRequest) -> dict[str, Any]:
             stability_threshold=request.stability_threshold,
         )
 
-    name = re.sub(r"[^\w. -]", "_", request.name or "").strip(". ") or "experiment"
-    out_dir = Path("results") / name
-    summary = run_local_experiment(adapter, spec, out_dir, stopping=stopping)
-    return {"output_dir": str(out_dir), **summary}
+    connect().close()
+
+    summary = run_local_experiment(adapter, spec, stopping=stopping)
+
+    with connect() as connection:
+        spec_id, experiment = save_experiment(
+            connection, yaml.safe_load(request.config)
+        )
+        save_jobs(connection, spec_id, list(summary["jobs"].values()))
+    return {"experiment_id": experiment, **summary}
 
 
 @app.get("/experiment")
 def get_experiments() -> dict[str, list[str]]:
-    """List experiment result directories.
+    """List the experiments saved in the database.
 
     Returns:
-            An ``experiments`` array containing the names of directories under the
-            results directory. Returns an empty array if the results directory does
-            not exist.
+            An ``experiments`` array of experiment ids, e.g. ``dummy-linear-3fa9c1d2``.
     """
-    experiments = (
-        sorted(path.name for path in RESULTS_DIR.iterdir() if path.is_dir())
-        if RESULTS_DIR.is_dir()
-        else []
-    )
-    return {"experiments": experiments}
+    with connect() as connection:
+        return {"experiments": list_experiments(connection)}
 
 
 @app.get("/experiment/{experiment_id}")
 def get_experiment(experiment_id: str) -> dict[str, Any]:
     """Return an experiment's aggregate status and metric stability summaries.
 
-    Completed job results are read from ``seed*.json`` files in the experiment
-    directory. Each metric summary is calculated over all available inference
+    Completed job results are read from the database. Each metric summary is calculated over all available inference
     seed values across completed jobs. Stability uses the default relative
     standard-deviation threshold from :func:`src.stats.stability.summarize`.
 
     Args:
-            experiment_id: Name of an experiment directory under the results directory.
+            experiment_id: Experiment id as listed by ``GET /experiment``.
 
     Returns:
             An object containing the experiment ``id``, aggregate ``status``
@@ -197,32 +194,13 @@ def get_experiment(experiment_id: str) -> dict[str, Any]:
             ``std`` and ``stable`` are null.
 
     Raises:
-            HTTPException: If the experiment does not exist (404), or a result file
-                    cannot be read or does not contain a JSON object (500).
+            HTTPException: If the experiment does not exist (404), or the database
+                    is not set up or not reachable (503).
     """
-    if experiment_id in {".", ".."} or Path(experiment_id).name != experiment_id:
+    with connect() as connection:
+        jobs = get_jobs(connection, experiment_id)
+    if jobs is None:
         raise HTTPException(status_code=404, detail="Experiment not found.")
-
-    experiment_dir = RESULTS_DIR / experiment_id
-    if not experiment_dir.is_dir():
-        raise HTTPException(status_code=404, detail="Experiment not found.")
-
-    jobs = []
-    for result_file in sorted(experiment_dir.glob("seed*.json")):
-        try:
-            with result_file.open() as file:
-                job = json.load(file)
-        except (OSError, json.JSONDecodeError) as error:
-            raise HTTPException(
-                status_code=500,
-                detail=f"Could not read experiment result {result_file.name}: {error}",
-            ) from error
-        if not isinstance(job, dict):
-            raise HTTPException(
-                status_code=500,
-                detail=f"Experiment result {result_file.name} must contain a JSON object.",
-            )
-        jobs.append(job)
 
     statuses = [job.get("status") for job in jobs]
     if not statuses:
@@ -272,40 +250,20 @@ def get_experiment_jobs(experiment_id: str) -> dict[str, Any]:
     """Return the per-training-seed result records for an experiment.
 
     Args:
-            experiment_id: Name of an experiment directory under the results directory.
+            experiment_id: Experiment id as listed by ``GET /experiment``.
 
     Returns:
-            An object containing ``experiment_id`` and a ``jobs`` array. Jobs are
-            loaded from the matching ``seed*.json`` files in sorted filename order.
+            An object containing ``experiment_id`` and a ``jobs`` array, ordered by
+            training seed.
 
     Raises:
-            HTTPException: If the experiment does not exist (404), or a result file
-                    cannot be read or does not contain a JSON object (500).
+            HTTPException: If the experiment does not exist (404), or the database
+                    is not set up or not reachable (503).
     """
-    if experiment_id in {".", ".."} or Path(experiment_id).name != experiment_id:
+    with connect() as connection:
+        jobs = get_jobs(connection, experiment_id)
+    if jobs is None:
         raise HTTPException(status_code=404, detail="Experiment not found.")
-
-    experiment_dir = RESULTS_DIR / experiment_id
-    if experiment_dir.is_symlink() or not experiment_dir.is_dir():
-        raise HTTPException(status_code=404, detail="Experiment not found.")
-
-    jobs = []
-    for result_file in sorted(experiment_dir.glob("seed*.json")):
-        try:
-            with result_file.open() as file:
-                job = json.load(file)
-        except (OSError, json.JSONDecodeError) as error:
-            raise HTTPException(
-                status_code=500,
-                detail=f"Could not read experiment result {result_file.name}: {error}",
-            ) from error
-        if not isinstance(job, dict):
-            raise HTTPException(
-                status_code=500,
-                detail=f"Experiment result {result_file.name} must contain a JSON object.",
-            )
-        jobs.append(job)
-
     return {"experiment_id": experiment_id, "jobs": jobs}
 
 
