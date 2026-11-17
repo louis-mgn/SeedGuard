@@ -59,7 +59,7 @@ def run_local_experiment(
     out_path = Path(out_dir)
     out_path.mkdir(parents=True, exist_ok=True)
 
-    seed_pool = list(spec.seeds.train)
+    seed_pool = list(spec.seeds.train) or list(spec.checkpoints)
     chosen_metric = metric or spec.metrics[0]
     jobs: dict[int, dict[str, Any]] = {}
     seeds_run: list[int] = []

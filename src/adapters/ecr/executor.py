@@ -17,6 +17,7 @@ ECR_SRC = Path(os.environ.get("ECR_SRC", Path.home() / "ecr/ECR/src_emo"))
 ECR_SIF = os.environ.get("ECR_SIF", str(Path.home() / "ecr/ecr.sif"))
 ECR_RUNS = Path(os.environ.get("ECR_RUNS", Path.home() / "ecr/seedguard_runs"))
 LAUNCHER = os.environ.get("ECR_LAUNCHER", "slurm")
+PUBLISHED = "published"
 
 FLAGS = """
 --dataset redial_gen --n_prefix_rec 10
@@ -96,6 +97,19 @@ def run_ecr(args, run, log):
             )
 
 
+def find_model(run):
+    for stage in ("best", "final"):
+        found = sorted(glob.glob(f"{run}/ckpt*/{stage}/model.pt"))
+        if found:
+            return Path(found[-1])
+    raise FileNotFoundError(f"no model.pt under {run}")
+
+
+def hashed(model, spec, split_seed):
+    digest = hashlib.sha256(model.read_bytes()).hexdigest()[:16]
+    return TrainResult(str(model.parent), digest, "redial", split_seed, spec)
+
+
 def spec_id(spec):
     config = json.dumps(spec.model_dump(exclude={"seeds", "metrics"}), sort_keys=True)
     return hashlib.sha256(config.encode()).hexdigest()[:8]
@@ -140,13 +154,17 @@ class ECRAdapter(Adapter):
         if "max_train_steps" in hp:
             args += ["--max_train_steps", str(int(hp["max_train_steps"]))]
         run_ecr(args, run, run / "train.log")
-        ckpt = sorted(glob.glob(f"{run}/ckpt*/best/model.pt")) or sorted(
-            glob.glob(f"{run}/ckpt*/final/model.pt")
+        return hashed(find_model(run), spec, split_seed)
+
+    def load(self, spec, checkpoint):
+        model = (
+            ECR_SRC / "data/saved/rec/model.pt"
+            if checkpoint == PUBLISHED
+            else find_model(ECR_RUNS / checkpoint)
         )
-        ckpt_hash = hashlib.sha256(Path(ckpt[-1]).read_bytes()).hexdigest()[:16]
-        return TrainResult(
-            os.path.dirname(ckpt[-1]), ckpt_hash, "redial", split_seed, spec
-        )
+        if not model.is_file():
+            raise FileNotFoundError(f"no checkpoint {checkpoint!r} at {model}")
+        return hashed(model, spec, spec.seeds.split)
 
     def _evaluate(self, result, infer_seed, metrics):
         mask = bool(result.spec.hyperparameters.get("context_mask"))

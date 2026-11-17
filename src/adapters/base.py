@@ -115,6 +115,9 @@ class Adapter(ABC):
     def _evaluate(self, result, infer_seed, metrics) -> dict: ...
 
     @abstractmethod
+    def load(self, spec: Spec, checkpoint: str) -> TrainResult: ...
+
+    @abstractmethod
     def fingerprint(self) -> dict:
         """Library versions, git commit, dataset hash, GPU determinism flags."""
 

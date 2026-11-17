@@ -20,6 +20,7 @@ from src.stats.stability import summarize
 from runner.run import load_adapter
 from src.scheduler.backends.local import run_local_experiment
 from src.scheduler.stopping import StoppingConfig
+from src.spec import checkpoints
 from src.spec.schema import Spec
 
 
@@ -107,6 +108,31 @@ def check_spec(spec: dict[str, Any]) -> dict[str, Any]:
     return {"valid": True}
 
 
+class SpecText(BaseModel):
+    config: str
+
+
+@app.post("/specs/parse")
+def parse_spec(request: SpecText) -> dict[str, Any]:
+    """Validate uploaded YAML and return the spec the dashboard form should show."""
+    try:
+        spec = Spec.from_text(request.config)
+        load_manifest(spec.adapter).validate_spec(spec)
+    except (ValueError, yaml.YAMLError) as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
+    return {"valid": True, "spec": spec.model_dump()}
+
+
+@app.get("/adapters/{name}/checkpoints")
+def get_checkpoints(name: str) -> dict[str, Any]:
+    """Trained checkpoints an ``evaluate`` run can list, for this adapter."""
+    try:
+        load_manifest(name)
+    except ValueError as error:
+        raise HTTPException(status_code=404, detail=str(error)) from error
+    return {"adapter": name, "checkpoints": checkpoints.available(name)}
+
+
 @app.post("/experiment/run")
 def run_experiment(request: ExperimentRequest) -> dict[str, Any]:
     """Run an experiment and save one result file per training seed.
@@ -123,7 +149,7 @@ def run_experiment(request: ExperimentRequest) -> dict[str, Any]:
                     limits are inconsistent (422).
     """
     try:
-        spec = Spec.model_validate(yaml.safe_load(request.config))
+        spec = Spec.from_text(request.config)
         adapter = load_adapter(spec.adapter)
         adapter.manifest.validate_spec(spec)
     except (

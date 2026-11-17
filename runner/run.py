@@ -21,16 +21,27 @@ def load_adapter(name: str) -> Adapter:
     return module.ADAPTER()
 
 
-def run_job(adapter: Adapter, spec: Spec, train_seed: int) -> dict:
+def run_job(adapter: Adapter, spec: Spec, unit: int | str) -> dict:
     """Train with one seed, then evaluate the model with every inference seed.
 
     Never raises: a crash becomes status="failed" + the traceback, so the caller
     can record it (a failed run is a ledger entry too) and carry on.
     """
     split_seed = spec.seeds.split
-    result = {"train_seed": train_seed, "split_seed": split_seed, "status": "completed"}
+    evaluating = spec.mode == "evaluate"
+    result = {
+        "train_seed": None if evaluating else unit,
+        "checkpoint": unit if evaluating else None,
+        "split_seed": split_seed,
+        "mode": spec.mode,
+        "status": "completed",
+    }
     try:
-        trained = adapter.train(spec, train_seed, split_seed)
+        trained = (
+            adapter.load(spec, unit)
+            if evaluating
+            else adapter.train(spec, unit, split_seed)
+        )
         result.update(
             checkpoint_hash=trained.checkpoint_hash,
             split_hash=trained.split_hash,
