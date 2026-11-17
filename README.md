@@ -52,17 +52,12 @@ is available at `http://127.0.0.1:8000/docs`.
 
 The dashboard sends the YAML file to `POST /experiment/run` The API validates the config before running it and answers with an error message if it is invalid or of there is an issue with an API.
 
-## Database setup (first time)
+## Database setup
 
-SeedGuard uses a PostgreSQL database on Azure. The password must be set once per terminal.
+SeedGuard uses a PostgreSQL database on Azure. The password must be set via .env
 
 1. Ask the team for the database password.
-2. In the terminal where you start the API, set the password:
-
-   ```bash
-   read -s SEEDGUARD_DB_PASSWORD && export SEEDGUARD_DB_PASSWORD
-   ```
-
+2. Duplicate the .env.example file, rename it to .env and set the property password
 3. Check that the connection works:
 
    ```bash
@@ -70,10 +65,6 @@ SeedGuard uses a PostgreSQL database on Azure. The password must be set once per
    ```
 
    It prints nothing when the connection works. If it fails, you get an error message.
-
-
-The password only lasts for that terminal window, so repeat step 2 in every new terminal.
-
 
 ## Run tests
 
