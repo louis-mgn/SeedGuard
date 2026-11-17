@@ -7,7 +7,7 @@ from psycopg.types.json import Jsonb
 EXPERIMENT_ID = "adapter_name || '-' || backbone_name || '-' || left(config_hash, 8)"
 
 
-def save_experiment(connection, config: dict) -> tuple[str, str]:
+def save_spec(connection, config: dict) -> tuple[str, str]:
     config_hash = hashlib.sha256(
         json.dumps(config, sort_keys=True).encode()
     ).hexdigest()
@@ -23,7 +23,7 @@ def save_experiment(connection, config: dict) -> tuple[str, str]:
         return cursor.fetchone()
 
 
-def list_experiments(connection) -> list[str]:
+def list_specs(connection) -> list[str]:
     with connection.cursor() as cursor:
         cursor.execute(f"SELECT {EXPERIMENT_ID} FROM specs ORDER BY created_at")
         return [row[0] for row in cursor.fetchall()]

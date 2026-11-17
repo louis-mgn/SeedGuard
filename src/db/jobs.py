@@ -1,5 +1,5 @@
 from psycopg.types.json import Jsonb
-from src.db.experiments import EXPERIMENT_ID
+from src.db.specs import EXPERIMENT_ID
 
 
 def save_jobs(connection, spec_id: str, jobs: list[dict]) -> None:

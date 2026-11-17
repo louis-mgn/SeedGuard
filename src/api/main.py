@@ -16,7 +16,7 @@ from pydantic import BaseModel, Field, ValidationError
 from src.stats.stability import summarize
 
 from runner.run import load_adapter
-from src.db import connect, get_jobs, list_experiments, save_experiment, save_jobs
+from src.db import connect, get_jobs, list_specs, save_jobs, save_spec
 from src.scheduler.backends.local import run_local_experiment
 from src.scheduler.stopping import StoppingConfig
 from src.spec.schema import Spec
@@ -157,9 +157,7 @@ def run_experiment(request: ExperimentRequest) -> dict[str, Any]:
     summary = run_local_experiment(adapter, spec, stopping=stopping)
 
     with connect() as connection:
-        spec_id, experiment = save_experiment(
-            connection, yaml.safe_load(request.config)
-        )
+        spec_id, experiment = save_spec(connection, yaml.safe_load(request.config))
         save_jobs(connection, spec_id, list(summary["jobs"].values()))
     return {"experiment_id": experiment, **summary}
 
@@ -172,7 +170,7 @@ def get_experiments() -> dict[str, list[str]]:
             An ``experiments`` array of experiment ids, e.g. ``dummy-linear-3fa9c1d2``.
     """
     with connect() as connection:
-        return {"experiments": list_experiments(connection)}
+        return {"experiments": list_specs(connection)}
 
 
 @app.get("/experiment/{experiment_id}")
