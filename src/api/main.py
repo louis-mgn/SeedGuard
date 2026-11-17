@@ -263,6 +263,12 @@ def get_experiment_jobs(experiment_id: str) -> dict[str, Any]:
     return {"experiment_id": experiment_id, "jobs": jobs}
 
 
+# Option 2 routes (async queue + agent lease). Keeps all sync endpoints above unchanged.
+from src.api.option2 import router as option2_router  # noqa: E402
+
+app.include_router(option2_router)
+
+
 if __name__ == "__main__":
     import uvicorn
 
