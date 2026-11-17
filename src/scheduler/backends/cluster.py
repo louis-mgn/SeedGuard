@@ -89,7 +89,9 @@ def start_cluster_experiment(
     out_path = Path(out_dir)
     out_path.mkdir(parents=True, exist_ok=True)
     exp_id = experiment_id or out_path.name
-    (out_path / "spec.json").write_text(spec.model_dump_json(indent=2), encoding="utf-8")
+    (out_path / "spec.json").write_text(
+        spec.model_dump_json(indent=2), encoding="utf-8"
+    )
 
     exp = ClusterExperiment(
         experiment_id=exp_id,
@@ -288,7 +290,10 @@ def submit_agent_result(job_id: str, agent_result: dict[str, Any]) -> dict[str, 
             progress.fingerprint = finalized["fingerprint"]
         progress.finished_eval_ids.add(job_id)
 
-        if progress.eval_job_ids and progress.finished_eval_ids >= progress.eval_job_ids:
+        if (
+            progress.eval_job_ids
+            and progress.finished_eval_ids >= progress.eval_job_ids
+        ):
             response["seed_record"] = _finish_seed(exp, progress)
         return response
 
