@@ -30,6 +30,8 @@ The configured pre-commit hook checks staged files. The commit-msg hook enforces
 Experiments are now only started from dashboard.
 (For the time being, drag and drop yaml files)
 
+Results are saved in the db, so the database must be set up before you start the API (see [Database setup](#database-setup-first-time)).
+
 Start the API and the dashboard
 ```bash
 poetry run python -m src.api.main
@@ -50,6 +52,29 @@ is available at `http://127.0.0.1:8000/docs`.
 
 The dashboard sends the YAML file to `POST /experiment/run` The API validates the config before running it and answers with an error message if it is invalid or of there is an issue with an API.
 
+## Database setup (first time)
+
+SeedGuard uses a PostgreSQL database on Azure. The password must be set once per terminal.
+
+1. Ask the team for the database password.
+2. In the terminal where you start the API, set the password:
+
+   ```bash
+   read -s SEEDGUARD_DB_PASSWORD && export SEEDGUARD_DB_PASSWORD
+   ```
+
+3. Check that the connection works:
+
+   ```bash
+   poetry run python -c "from src.db import connect; connect().close()"
+   ```
+
+   It prints nothing when the connection works. If it fails, you get an error message.
+
+
+The password only lasts for that terminal window, so repeat step 2 in every new terminal.
+
+
 ## Run tests
 
 ```bash
@@ -63,7 +88,7 @@ poetry run python -m unittest tests.test_scheduler -v
 
 ## Dashboard
 
-The dashboard has two pages. **Runner** starts an experiment and **Results** shows the seed matrix and stability of every experiment saved in `results/`
+The dashboard has two pages. **Runner** starts an experiment and **Results** shows the seed matrix and stability of every experiment saved in the database.
 (for now - we aim to have a db for that eventually)
 
 ## Poetry
