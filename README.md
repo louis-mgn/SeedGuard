@@ -9,11 +9,6 @@ Requires Python 3.14 or newer and [Poetry](https://python-poetry.org/).
 poetry install
 ```
 
-Turn on the git hooks once per clone:
-```bash
-poetry install
-```
-
 ### Set up Git hooks
 
 Enable the pre-commit and commit-msg hooks:
@@ -32,24 +27,28 @@ The configured pre-commit hook checks staged files. The commit-msg hook enforces
 
 ## Run
 
-Start the API from the project root:
+Experiments are now only started from dashboard.
+(For the time being, drag and drop yaml files)
+
+Start the API and the dashboard
+```bash
+poetry run python -m src.api.main
+```
 
 ```bash
-poetry run python -m src.api.main config.yaml --adaptive --min-seeds 2 --batch-size 2
-poetry run python -m src.api.main
+poetry run python -m streamlit run dashboard/app.py
 ```
 
 The API listens on `http://127.0.0.1:8000`. Interactive endpoint documentation
 is available at `http://127.0.0.1:8000/docs`.
 
-By default, config is set to `config.yaml`.
-It picks the adapter, backbone, dataset, seeds, metrics and hyperparameters.
+### How to Run an experiment for dummies
 
-The dummy adapter ignores `dataset` and uses generated data.
+1. Open the **Runner** page of the dashboard.
+2. Drop a YAML config into the upload box. You can also type an **Experiment name** to name your results.
+3. Click **Run experiment** button. After it is done, see the results on the **Results** page.
 
-Results of a run are saved in `results/<config name>/`, one JSON file per training seed.
-
-The additional arguments are temporary, should be included either in the adapter or the YAML input file
+The dashboard sends the YAML file to `POST /experiment/run` The API validates the config before running it and answers with an error message if it is invalid or of there is an issue with an API.
 
 ## Run tests
 
@@ -62,35 +61,10 @@ poetry run python -m unittest tests.test_dummy_adapter -v
 poetry run python -m unittest tests.test_scheduler -v
 ```
 
-## Run a single job
-Run a single job (one training seed), for example inside a container:
-```bash
-poetry run python -m runner.run tests/dummy_linear.yaml --train-seed 1 --out results/seed1.json
-```
-
-For the poetry setup
-```bash
-poetry run python -m src.api.main tests/dummy_linear.yaml
-```
-
-
-Otherwise :
-It trains with that one seed, evaluates with every inference seed and writes the result to the `--out` file. It exits with code 1 if the job failed.
-
-## Run a job with alternative configs
-You can run the solution with a different or custom made config file, the default is `config.yaml`
-```bash
-poetry run python -m src.api.main YOUR_CONFIG.yaml
-```
-
-
 ## Dashboard
 
-```bash
-poetry run python -m streamlit run dashboard/app.py
-```
-
-It opens in the browser and shows the results saved in `results/`. Run it from the project root.
+The dashboard has two pages. **Runner** starts an experiment and **Results** shows the seed matrix and stability of every experiment saved in `results/`
+(for now - we aim to have a db for that eventually)
 
 ## Poetry
 
@@ -101,3 +75,22 @@ Git hooks run locally and can be bypassed, so configure `main` as a protected br
 ## Require Pre-commit Checks on GitHub
 
 The `Pre-commit checks` workflow runs the same syntax and unit-test checks on pull requests targeting `main`. To prevent merging changes that fail these checks, configure GitHub branch protection or a ruleset for `main` and require the `Run pre-commit hooks` status check. Keep direct pushes to `main` restricted as well.
+
+### Config format EXAMPLE
+
+The config picks the following:
+adapter, backbone, dataset, seeds, metrics and hyperparameters:
+
+```yaml
+adapter: dummy
+backbone: linear
+dataset: synthetic
+hyperparameters:
+  learning_rate: 0.05
+  epochs: 20
+seeds:
+  train: [1, 2, 3]
+  infer: [1, 2, 3]
+metrics: [mse, r2]
+```
+(this is the orriginal config.yaml)
