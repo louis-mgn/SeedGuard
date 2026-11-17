@@ -30,4 +30,8 @@ if st.button(
     if response.ok:
         st.success("Done. Checkout the results on the Results page.")
     else:
-        st.error(response.json().get("detail", response.text))
+        st.error(
+            response.json().get("detail", response.text)
+            if "json" in response.headers.get("content-type", "")
+            else response.text
+        )
