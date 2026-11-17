@@ -1,8 +1,18 @@
+"""Agnostic Slurm transport agent.
+
+The agent only:
+  1. leases / accepts jobs that already contain a ``command``
+  2. submits that command with ``sbatch --parsable``
+  3. uploads the files listed in ``upload`` when the Slurm job finishes
+
+It must not know about ECR scripts, scoring, metrics, or fingerprints.
+Those belong to adapters and the runner.
+"""
+
 from __future__ import annotations
 
 import argparse
 import json
-import math
 import os
 import subprocess
 import sys
@@ -10,84 +20,65 @@ import time
 import urllib.request
 from pathlib import Path
 
-ECR_HOME = Path(os.environ.get("ECR_HOME", Path.home() / "ecr"))
 ACTIVE = {"PENDING", "RUNNING", "COMPLETING", "REQUEUED", "SUSPENDED"}
-DUMPS = (("rank_dump.jsonl", ""), ("rank_dump_masked.jsonl", "_masked"))
+HOME = Path(os.environ.get("SEEDGUARD_HOME", Path.home() / "seedguard"))
 
 
-def log(message):
+def log(message: str) -> None:
     print(f"{time.strftime('%H:%M:%S')} {message}", flush=True)
 
 
-def shell(*command):
+def shell(*command: str, cwd: Path | None = None) -> subprocess.CompletedProcess:
     return subprocess.run(
-        command, cwd=ECR_HOME, capture_output=True, text=True, timeout=60, check=False
+        command,
+        cwd=cwd or HOME,
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
     )
 
 
-def sbatch(*args):
-    result = shell("sbatch", "--parsable", *args)
+def sbatch(command: list[str], *, cwd: Path | None = None) -> str:
+    if not command:
+        raise ValueError("job is missing a non-empty 'command'")
+    result = shell("sbatch", "--parsable", *command, cwd=cwd)
     if result.returncode:
-        raise RuntimeError(result.stderr.strip())
+        raise RuntimeError(result.stderr.strip() or "sbatch failed")
     return result.stdout.strip().split(";")[0]
 
 
-def states(job_ids):
+def states(job_ids: list[str]) -> dict[str, str]:
     out = shell("sacct", "-j", ",".join(job_ids), "-X", "-n", "-P", "-o", "JobID,State")
     rows = (line.split("|") for line in out.stdout.splitlines())
-    return {r[0].strip(): r[1].split()[0] for r in rows if len(r) > 1 and r[1].strip()}
+    return {
+        row[0].strip(): row[1].split()[0]
+        for row in rows
+        if len(row) > 1 and row[1].strip()
+    }
 
 
-def score(path):
-    rows = []
-    for line in path.read_text().splitlines():
-        try:
-            rows.append(json.loads(line))
-        except json.JSONDecodeError:
-            break
-    if not rows:
-        raise ValueError(f"{path} is empty or truncated")
-    pos = [
-        r["ranks"].index(r["label"]) + 1 if r["label"] in r["ranks"] else 99
-        for r in rows
-    ]
-    liked = [p for p, r in zip(pos, rows) if r["sent"] == 1]
-    likes = [r["score"] for r in rows if r["sent"] == 1]
-    dislikes = [r["score"] for r in rows if r["sent"] == 0]
-    metrics = {f"R@{k}": sum(p <= k for p in pos) / len(pos) for k in (1, 10, 50)}
-    metrics |= {f"RT@{k}": sum(p <= k for p in liked) / len(liked) for k in (1, 10, 50)}
-    metrics["NDCG@10"] = sum(1 / math.log2(p + 1) for p in pos if p <= 10) / len(pos)
-    metrics["MRR@10"] = sum(1 / p for p in pos if p <= 10) / len(pos)
-    metrics["AUC"] = sum((a > b) + 0.5 * (a == b) for a in likes for b in dislikes) / (
-        len(likes) * len(dislikes)
-    )
-    return metrics
+def read_uploads(workdir: Path, names: list[str]) -> dict[str, str]:
+    """Read result files for upload. Does not interpret or score them."""
+    artifacts: dict[str, str] = {}
+    for name in names:
+        path = Path(name)
+        if not path.is_absolute():
+            path = workdir / path
+        if not path.is_file():
+            raise FileNotFoundError(f"upload target missing: {path}")
+        artifacts[Path(name).name] = path.read_text(encoding="utf-8")
+    return artifacts
 
 
-def collect(work):
-    metrics = {}
-    for name, suffix in DUMPS:
-        path = work / name
-        if path.is_file():
-            metrics |= {key + suffix: value for key, value in score(path).items()}
-    if not metrics:
-        raise FileNotFoundError(f"no rank dumps in {work}")
-    return metrics
-
-
-def submit(job):
-    if job.get("mode") == "train":
-        seed = job["seed"]
-        slurm_id = sbatch("ecr_seed.sh", str(seed), str(job.get("epochs", 5)))
-        return slurm_id, ECR_HOME / "runs" / f"seed{seed}_{slurm_id}"
-    checkpoint = job.get("checkpoint", "published")
-    if checkpoint == "published":
-        work, extra = ECR_HOME / "ECR" / "src_emo", ["data/saved/rec/"]
-    else:
-        work, extra = ECR_HOME / "runs" / checkpoint, []
-        if not list(work.glob("save/train*/best")):
-            raise FileNotFoundError(f"no checkpoint under {work}")
-    return sbatch("ecr_test.sh", str(work), *extra), work
+def submit(job: dict) -> tuple[str, Path]:
+    command = job.get("command")
+    if not isinstance(command, list) or not all(isinstance(part, str) for part in command):
+        raise ValueError("job['command'] must be a list of strings")
+    workdir = Path(job.get("workdir") or HOME)
+    workdir.mkdir(parents=True, exist_ok=True)
+    slurm_id = sbatch(command, cwd=workdir)
+    return slurm_id, workdir
 
 
 class Agent:
@@ -96,8 +87,8 @@ class Agent:
         self.token = token
         self.max_jobs = max_jobs
         self.interval = interval
-        self.inflight = {}
-        self.queue = []
+        self.inflight: dict[str, tuple[dict, Path]] = {}
+        self.queue: list[dict] = []
 
     def call(self, path, payload=None):
         url = f"{self.api}{path}"
@@ -118,17 +109,18 @@ class Agent:
             return self.queue.pop(0)
         return self.call("/agent/jobs/lease", {}) if self.api else None
 
-    def report(self, result):
+    def report(self, result: dict) -> None:
         if not self.api:
             print(json.dumps(result, indent=2))
-        elif self.call(f"/agent/jobs/{result['job_id']}/result", result) is None:
-            path = ECR_HOME / "results" / f"unsent_{result['job_id']}.json"
+            return
+        if self.call(f"/agent/jobs/{result['job_id']}/result", result) is None:
+            path = HOME / "results" / f"unsent_{result['job_id']}.json"
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(json.dumps(result, indent=2))
+            path.write_text(json.dumps(result, indent=2), encoding="utf-8")
             log(f"buffered to {path}")
 
-    def start(self, job):
-        label = job.get("checkpoint") or f"train seed {job.get('seed')}"
+    def start(self, job: dict) -> None:
+        label = job.get("job_id") or job.get("mode") or "job"
         try:
             slurm_id, work = submit(job)
         except Exception as error:
@@ -140,17 +132,20 @@ class Agent:
         self.inflight[slurm_id] = (job, work)
         log(f"submitted {label} as {slurm_id}")
 
-    def finish(self, slurm_id, state):
+    def finish(self, slurm_id: str, state: str) -> None:
         job, work = self.inflight.pop(slurm_id)
-        if job.get("mode") == "train" and state == "COMPLETED":
-            self.queue.append({**job, "mode": "evaluate", "checkpoint": work.name})
-            log(f"{slurm_id} trained {work.name}, queuing its evaluation")
-            return
-        result = {"job_id": job.get("job_id"), "slurm_job_id": slurm_id, "state": state}
+        result = {
+            "job_id": job.get("job_id"),
+            "slurm_job_id": slurm_id,
+            "state": state,
+            "workdir": str(work),
+            "mode": job.get("mode"),
+        }
         try:
             if state != "COMPLETED":
                 raise RuntimeError(f"slurm state {state}")
-            result["metrics"] = collect(work)
+            uploads = list(job.get("upload") or [])
+            result["artifacts"] = read_uploads(work, uploads) if uploads else {}
             result["status"] = "completed"
         except Exception as error:
             result["status"] = "failed"
@@ -180,7 +175,7 @@ class Agent:
 
 
 def main():
-    parser = argparse.ArgumentParser(description="SeedGuard Slurm agent")
+    parser = argparse.ArgumentParser(description="SeedGuard Slurm transport agent")
     parser.add_argument("--api")
     parser.add_argument("--token", default=os.environ.get("SEEDGUARD_TOKEN", ""))
     parser.add_argument("--max-jobs", type=int, default=6)

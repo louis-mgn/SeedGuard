@@ -118,6 +118,47 @@ class Adapter(ABC):
     def fingerprint(self) -> dict:
         """Library versions, git commit, dataset hash, GPU determinism flags."""
 
+    def build_cluster_job(
+        self,
+        mode: str,
+        spec: Spec,
+        *,
+        train_seed: int | None = None,
+        infer_seed: int | None = None,
+        checkpoint_path: str | None = None,
+        job_id: str | None = None,
+    ) -> dict:
+        """Build a Slurm-agent job payload for this adapter.
+
+        The agent is transport-only: it runs ``command`` and uploads ``upload``
+        files from ``workdir``. Model-specific scripts and scoring stay here.
+        """
+        raise NotImplementedError(
+            f"{type(self).__name__} does not support cluster jobs yet"
+        )
+
+    def score_uploaded(
+        self, artifacts: dict, metrics: list[str]
+    ) -> dict:
+        """Score result files uploaded by the agent for the chosen metrics.
+
+        ``artifacts`` maps file basenames (e.g. ``rank_dump.jsonl``) to text
+        content or filesystem paths. ``metrics`` come from the experiment spec
+        (backend / user selection), not from the agent.
+        """
+        bad = [m for m in metrics if m not in self.manifest.valid_metrics]
+        if bad:
+            raise ValueError(
+                f"Metrics {bad} not valid for {self.manifest.name!r}. "
+                f"Valid: {list(self.manifest.valid_metrics)}"
+            )
+        return self._score_uploaded(artifacts, metrics)
+
+    def _score_uploaded(self, artifacts: dict, metrics: list[str]) -> dict:
+        raise NotImplementedError(
+            f"{type(self).__name__} does not score uploaded cluster artifacts"
+        )
+
     # generic checks, free for every adapter
     def check_determinism(self, result, infer_seed, metrics, tol=0.0) -> dict:
         """Same checkpoint + same seed, twice. Any difference = hidden randomness."""
