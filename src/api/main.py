@@ -23,8 +23,6 @@ from src.spec.schema import Spec
 
 
 app = FastAPI(title="SeedGuard API", version="1.0.0")
-PROJECT_ROOT = Path(__file__).resolve().parents[2]
-RESULTS_DIR = PROJECT_ROOT / "results"
 
 
 class ExperimentRequest(BaseModel):
