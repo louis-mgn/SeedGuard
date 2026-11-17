@@ -11,14 +11,15 @@ From: python:3.12-slim
 #   singularity exec --bind "$PWD:/app" dummy.sif ...
 
 %files
+    # Do NOT copy into /tmp — it is not reliable during %post on Singularity-CE.
     runner /app/runner
     src /app/src
     tests/dummy_linear.yaml /app/tests/dummy_linear.yaml
-    src/adapters/dummy/requirements.txt /tmp/dummy-requirements.txt
+    src/adapters/dummy/requirements.txt /app/dummy-requirements.txt
 
 %post
     pip install --no-cache-dir --upgrade pip
-    pip install --no-cache-dir -r /tmp/dummy-requirements.txt
+    pip install --no-cache-dir -r /app/dummy-requirements.txt
     mkdir -p /out /app/artifacts
 
 %environment
