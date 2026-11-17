@@ -126,14 +126,17 @@ def run_experiment(request: ExperimentRequest) -> dict[str, Any]:
         spec = Spec.model_validate(yaml.safe_load(request.config))
         adapter = load_adapter(spec.adapter)
         adapter.manifest.validate_spec(spec)
-    except (
-        ValidationError,
-        ValueError,
-        ImportError,
-        yaml.YAMLError,
-    ) as error:
+    except ValidationError as error:
+        problems = [
+            f"- `{'.'.join(str(part) for part in problem['loc']) or 'config'}`: {problem['msg']}"
+            for problem in error.errors()
+        ]
         raise HTTPException(
-            status_code=422, detail=f"Invalid spec file: {error}"
+            status_code=422, detail="Invalid config:\n" + "\n".join(problems)
+        ) from error
+    except (ValueError, ImportError, yaml.YAMLError) as error:
+        raise HTTPException(
+            status_code=422, detail=f"Invalid config: {error}"
         ) from error
 
     stopping = None
