@@ -19,7 +19,7 @@ CREATE INDEX idx_specs_config ON specs USING gin (raw_config);
 -- 2. Jobs / Results Table: Stores individual training/evaluation outputs
 CREATE TABLE job_results (
     job_id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
-    spec_id UUID REFERENCES specs(spec_id) ON DELETE CASCADE,
+    spec_id UUID NOT NULL REFERENCES specs(spec_id) ON DELETE CASCADE,
     train_seed INT NOT NULL,
     status TEXT NOT NULL, -- e.g., 'completed', 'failed'
     checkpoint_hash TEXT,
@@ -33,7 +33,8 @@ CREATE INDEX idx_jobs_spec ON job_results(spec_id);
 CREATE INDEX idx_jobs_metrics ON job_results USING gin (metrics_blob);
 
 
--- 3. Ledger Table: Implements the hash-chain securely within PostgreSQL
+-- 3. Ledger Table: Stores the hash-chain fields. Continuity is computed and
+-- verified by the application, not enforced here.
 CREATE TABLE ledger_entries (
     sequence_id BIGSERIAL PRIMARY KEY,
     entry_id UUID DEFAULT uuid_generate_v4() UNIQUE,
