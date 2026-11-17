@@ -5,17 +5,12 @@ This file does not loop over train seeds, does not print a seed matrix and does
 not decide where results are saved: that is the job of whoever launches jobs
 (run_local.py today, the scheduler later).
 
-Two ways to use it:
-  - imported:         from runner.run_job import load_adapter, run_job
-  - container entry:  python -m runner.run_job spec.yaml --train-seed 1 --out /out/seed1.json
+Usage:
+    - importing it from runner.run import load_adapter, run_job
 """
 
-import argparse
 import importlib
-import json
-import sys
 import traceback
-from pathlib import Path
 
 from src.adapters.base import Adapter
 from src.spec.schema import Spec
@@ -54,31 +49,3 @@ def run_job(adapter: Adapter, spec: Spec, train_seed: int) -> dict:
         result["status"] = "failed"
         result["error"] = traceback.format_exc()
     return result
-
-
-# =========== Alternative use
-
-
-def main():
-    """Container entrypoint: run ONE job and write its result to --out."""
-    parser = argparse.ArgumentParser(description=__doc__.split("\n")[1])
-    parser.add_argument("spec_path")
-    parser.add_argument("--train-seed", type=int, required=True)
-    parser.add_argument("--out", required=True)
-    args = parser.parse_args()
-
-    spec = Spec.from_yaml(args.spec_path)
-    adapter = load_adapter(spec.adapter)
-    adapter.manifest.validate_spec(spec)
-
-    result = run_job(adapter, spec, args.train_seed)
-    out = Path(args.out)
-    out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_text(json.dumps(result, indent=2))
-    sys.exit(
-        0 if result["status"] == "completed" else 1
-    )  # lets Slurm/Docker see the failure
-
-
-if __name__ == "__main__":
-    main()
