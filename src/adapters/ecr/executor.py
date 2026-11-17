@@ -7,6 +7,7 @@ import hashlib
 import json
 import os
 import subprocess
+import textwrap
 from pathlib import Path
 
 from src.adapters.base import Adapter, TrainResult
@@ -63,6 +64,8 @@ METRICS = {
 }
 
 RANK_DUMP = "rank_dump.jsonl"
+FINGERPRINT_FILE = "fingerprint.json"
+CHECKPOINT_FILE = "checkpoint.json"
 
 
 def run_ecr(args, log):
@@ -186,6 +189,56 @@ def _singularity_train_rec(args: list[str]) -> str:
     )
 
 
+def _write_cluster_helpers(run: Path) -> None:
+    """Write small cluster-side helpers into the job workdir (shared FS)."""
+    run.mkdir(parents=True, exist_ok=True)
+    (run / "_sg_write_fingerprint.py").write_text(
+        textwrap.dedent(
+            f"""\
+            import json, subprocess
+            from pathlib import Path
+            commit = subprocess.run(
+                ["git", "-C", r"{ECR_SRC}", "rev-parse", "HEAD"],
+                capture_output=True, text=True, check=False,
+            ).stdout.strip()
+            Path(r"{run / FINGERPRINT_FILE}").write_text(
+                json.dumps({{
+                    "adapter": "ecr",
+                    "ecr_commit": commit,
+                    "sif": r"{ECR_SIF}",
+                    "launcher": r"{LAUNCHER}",
+                }}),
+                encoding="utf-8",
+            )
+            """
+        ),
+        encoding="utf-8",
+    )
+    (run / "_sg_write_checkpoint.py").write_text(
+        textwrap.dedent(
+            f"""\
+            import glob, hashlib, json
+            from pathlib import Path
+            run = Path(r"{run}")
+            ckpts = sorted(glob.glob(str(run / "ckpt*/best/model.pt"))) or sorted(
+                glob.glob(str(run / "ckpt*/final/model.pt"))
+            )
+            if not ckpts:
+                raise SystemExit("no ECR checkpoint under " + str(run))
+            model = Path(ckpts[-1])
+            payload = {{
+                "checkpoint_path": str(model.parent),
+                "checkpoint_hash": hashlib.sha256(model.read_bytes()).hexdigest()[:16],
+            }}
+            (run / "{CHECKPOINT_FILE}").write_text(
+                json.dumps(payload), encoding="utf-8"
+            )
+            """
+        ),
+        encoding="utf-8",
+    )
+
+
 class ECRAdapter(Adapter):
     manifest = MANIFEST
 
@@ -215,8 +268,10 @@ class ECRAdapter(Adapter):
         )
 
     def _evaluate(self, result, infer_seed, metrics):
-        run = ECR_RUNS / f"eval_{result.checkpoint_hash}"
+        run = ECR_RUNS / f"eval_{result.checkpoint_hash}_infer{infer_seed}"
         run.mkdir(parents=True, exist_ok=True)
+        job_dump = run / RANK_DUMP
+        shared_dump = ECR_SRC / "save/redial_rec" / RANK_DUMP
         args = [
             "--test",
             "--prompt_encoder",
@@ -228,8 +283,11 @@ class ECRAdapter(Adapter):
         ]
         if result.spec.hyperparameters.get("context_mask"):
             args.append("--context_mask")
+        # Local path: same race-safe move into a per-job dump file.
         run_ecr(args, run / "eval.log")
-        with open(ECR_SRC / "save/redial_rec" / RANK_DUMP, encoding="utf-8") as handle:
+        if shared_dump.is_file():
+            job_dump.write_bytes(shared_dump.read_bytes())
+        with open(job_dump, encoding="utf-8") as handle:
             return score_rows([json.loads(line) for line in handle], metrics)
 
     def fingerprint(self) -> dict:
@@ -264,7 +322,7 @@ class ECRAdapter(Adapter):
             if train_seed is None:
                 raise ValueError("train cluster jobs require train_seed")
             run = ECR_RUNS / f"seed{train_seed}"
-            run.mkdir(parents=True, exist_ok=True)
+            _write_cluster_helpers(run)
             args = [
                 "--prompt_encoder",
                 "data/saved/pre/",
@@ -277,15 +335,18 @@ class ECRAdapter(Adapter):
             ]
             if "max_train_steps" in hp:
                 args += ["--max_train_steps", str(int(hp["max_train_steps"]))]
+            inner = (
+                f"{_singularity_train_rec(args)} "
+                f"&& python {run / '_sg_write_checkpoint.py'} "
+                f"&& python {run / '_sg_write_fingerprint.py'}"
+            )
             return {
                 "job_id": job_id or f"ecr-train-{train_seed}",
                 "mode": "train",
                 "train_seed": train_seed,
-                "command": _sbatch_wrap(
-                    _singularity_train_rec(args), run / "train.log"
-                ),
+                "command": _sbatch_wrap(inner, run / "train.log"),
                 "workdir": str(run),
-                "upload": [],
+                "upload": [CHECKPOINT_FILE, FINGERPRINT_FILE],
             }
 
         if mode == "evaluate":
@@ -297,8 +358,11 @@ class ECRAdapter(Adapter):
                 f"{checkpoint_path}:{infer_seed}".encode()
             ).hexdigest()[:12]
             run = ECR_RUNS / f"eval_{tag}"
-            run.mkdir(parents=True, exist_ok=True)
-            dump = ECR_SRC / "save/redial_rec" / RANK_DUMP
+            _write_cluster_helpers(run)
+            job_dump = run / RANK_DUMP
+            shared_dir = ECR_SRC / "save/redial_rec"
+            shared_dump = shared_dir / RANK_DUMP
+            lock = shared_dir / ".rank_dump.lock"
             args = [
                 "--test",
                 "--prompt_encoder",
@@ -310,17 +374,25 @@ class ECRAdapter(Adapter):
             ]
             if hp.get("context_mask"):
                 args.append("--context_mask")
-            # Copy the raw dump into the job workdir for the agent to upload.
-            # Scoring and fingerprint stay in the adapter / runner finalize step.
-            inner = f"{_singularity_train_rec(args)} && cp {dump} {run / RANK_DUMP}"
+            # flock + move into the per-job dump path avoids shared rank_dump races.
+            protected = (
+                f"{_singularity_train_rec(args)} && "
+                f"mkdir -p {shared_dir} && "
+                f"mv {shared_dump} {job_dump}"
+            )
+            inner = (
+                f"flock {lock} bash -c {json.dumps(protected)} "
+                f"&& python {run / '_sg_write_fingerprint.py'}"
+            )
             return {
                 "job_id": job_id or f"ecr-eval-{tag}",
                 "mode": "evaluate",
                 "infer_seed": infer_seed,
+                "train_seed": train_seed,
                 "checkpoint_path": checkpoint_path,
                 "command": _sbatch_wrap(inner, run / "eval.log"),
                 "workdir": str(run),
-                "upload": [RANK_DUMP],
+                "upload": [RANK_DUMP, FINGERPRINT_FILE],
             }
 
         raise ValueError(f"unsupported cluster job mode {mode!r}")

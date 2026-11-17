@@ -18,6 +18,11 @@ from pydantic import BaseModel, Field, ValidationError
 from src.stats.stability import summarize
 
 from runner.run import load_adapter
+from src.scheduler.backends.cluster import (
+    lease_job,
+    start_cluster_experiment,
+    submit_agent_result,
+)
 from src.scheduler.backends.local import run_local_experiment
 from src.scheduler.stopping import StoppingConfig
 from src.spec.schema import Spec
@@ -31,11 +36,25 @@ RESULTS_DIR = PROJECT_ROOT / "results"
 class ExperimentRequest(BaseModel):
     config: str
     name: str | None = None
+    backend: str = "local"  # "local" | "cluster"
     adaptive: bool = False
     min_seeds: int = Field(default=2, ge=1)
     max_seeds: int | None = Field(default=None, ge=1)
     batch_size: int = Field(default=2, ge=1)
     stability_threshold: float = Field(default=0.05, ge=0)
+
+
+class AgentJobResult(BaseModel):
+    job_id: str | None = None
+    slurm_job_id: str | None = None
+    state: str | None = None
+    workdir: str | None = None
+    mode: str | None = None
+    status: str
+    artifacts: dict[str, str] = Field(default_factory=dict)
+    error: str | None = None
+    checkpoint_path: str | None = None
+    infer_seed: int | None = None
 
 
 ADAPTERS_DIR = Path(__file__).resolve().parents[1] / "adapters"
@@ -152,8 +171,45 @@ def run_experiment(request: ExperimentRequest) -> dict[str, Any]:
 
     name = re.sub(r"[^\w. -]", "_", request.name or "").strip(". ") or "experiment"
     out_dir = Path("results") / name
-    summary = run_local_experiment(adapter, spec, out_dir, stopping=stopping)
-    return {"output_dir": str(out_dir), **summary}
+    backend = (request.backend or "local").lower()
+    if backend == "local":
+        summary = run_local_experiment(adapter, spec, out_dir, stopping=stopping)
+        return {"output_dir": str(out_dir), "backend": "local", **summary}
+    if backend in {"cluster", "slurm"}:
+        if stopping is not None:
+            raise HTTPException(
+                status_code=422,
+                detail="Adaptive stopping is not supported for the cluster backend yet.",
+            )
+        summary = start_cluster_experiment(adapter, spec, out_dir, experiment_id=name)
+        return summary
+    raise HTTPException(
+        status_code=422,
+        detail=f"Unknown backend {request.backend!r}. Use 'local' or 'cluster'.",
+    )
+
+
+@app.post("/agent/jobs/lease")
+def agent_lease_job(_body: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Lease the next pending cluster job for the Slurm transport agent.
+
+    Returns an empty object when the queue is empty (agent keeps polling).
+    """
+    job = lease_job()
+    return job or {}
+
+
+@app.post("/agent/jobs/{job_id}/result")
+def agent_submit_result(job_id: str, result: AgentJobResult) -> dict[str, Any]:
+    """Accept an agent upload, score via the adapter, and orchestrate train→eval."""
+    payload = result.model_dump()
+    payload["job_id"] = job_id
+    try:
+        return submit_agent_result(job_id, payload)
+    except KeyError as error:
+        raise HTTPException(status_code=404, detail=str(error)) from error
+    except ValueError as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
 
 
 @app.get("/experiment")

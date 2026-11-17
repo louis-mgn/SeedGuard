@@ -48,11 +48,13 @@ class ECRClusterContractTests(unittest.TestCase):
         self.assertIsInstance(job["command"], list)
         self.assertTrue(job["command"])
         self.assertTrue(job["workdir"])
-        self.assertEqual(job["upload"], [])
+        self.assertIn("checkpoint.json", job["upload"])
+        self.assertIn("fingerprint.json", job["upload"])
         joined = " ".join(job["command"])
         self.assertNotIn("ecr_seed.sh", joined)
         self.assertNotIn("ecr_test.sh", joined)
         self.assertIn("train_rec.py", joined)
+        self.assertIn("_sg_write_fingerprint.py", joined)
 
     def test_build_cluster_evaluate_job_lists_upload(self):
         job = self.adapter.build_cluster_job(
@@ -63,8 +65,10 @@ class ECRClusterContractTests(unittest.TestCase):
             job_id="e1",
         )
         self.assertEqual(job["mode"], "evaluate")
-        self.assertEqual(job["upload"], [RANK_DUMP])
-        self.assertIn("--test", " ".join(job["command"]))
+        self.assertEqual(job["upload"], [RANK_DUMP, "fingerprint.json"])
+        joined = " ".join(job["command"])
+        self.assertIn("--test", joined)
+        self.assertIn("flock", joined)
 
     def test_score_uploaded_uses_backend_selected_metrics_only(self):
         metrics = self.adapter.score_uploaded(
