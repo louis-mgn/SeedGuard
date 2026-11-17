@@ -45,7 +45,7 @@ is available at `http://127.0.0.1:8000/docs`.
 ### How to Run an experiment for dummies
 
 1. Open the **Runner** page of the dashboard.
-2. Drop a YAML config into the upload box. You can also type an **Experiment name** to name your results.
+2. Drop a YAML config into the upload box.
 3. Click **Run experiment** button. After it is done, see the results on the **Results** page.
 
 The dashboard sends the YAML file to `POST /experiment/run` The API validates the config before running it and answers with an error message if it is invalid or of there is an issue with an API.
