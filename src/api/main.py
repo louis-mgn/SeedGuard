@@ -109,18 +109,19 @@ def check_spec(spec: dict[str, Any]) -> dict[str, Any]:
 
 @app.post("/experiment/run")
 def run_experiment(request: ExperimentRequest) -> dict[str, Any]:
-    """Run an experiment and save one result file per training seed.
+    """Run an experiment and save its results, one row per training seed, in the database.
 
     Args:
-            request: The experiment config as YAML text, an optional results name and
-                    optional adaptive seed-stopping settings.
+            request: The experiment config as YAML text and optional adaptive
+                    seed-stopping settings.
 
     Returns:
-            The output directory and scheduler summary, including jobs and seeds run.
+            The experiment id and the scheduler summary, including jobs and seeds run.
 
     Raises:
-            HTTPException: If the configuration is invalid (422), or adaptive seed
-                    limits are inconsistent (422).
+            HTTPException: If the configuration is invalid (422), adaptive seed
+                    limits are inconsistent (422), or the database is not set up
+                    or not reachable (503, checked before the run starts).
     """
     try:
         spec = Spec.model_validate(yaml.safe_load(request.config))
