@@ -8,7 +8,12 @@ MANIFEST = Manifest(
             "allowed_params": ["num_train_epochs", "max_train_steps", "context_mask"],
         },
     },
-    valid_metrics=tuple(f"{m}@{k}" for m in ("recall", "recall_true", "ndcg", "mrr") for k in (1, 10, 50)) + ("auc",),
+    valid_metrics=tuple(
+        f"{m}@{k}"
+        for m in ("recall", "recall_true", "ndcg", "mrr")
+        for k in (1, 10, 50)
+    )
+    + ("auc",),
     stochastic_sources={
         "split": [],
         "train": ["init of new prompt parameters", "data order", "GPU non-determinism"],

@@ -147,7 +147,9 @@ def score_rows(rows: list[dict], names: list[str]) -> dict:
             )
             continue
         metric, k = name.split("@")
-        subset = [r for r in rows if r["sent"] == 1] if metric == "recall_true" else rows
+        subset = (
+            [r for r in rows if r["sent"] == 1] if metric == "recall_true" else rows
+        )
         if not subset:
             out[name] = 0.0
             continue

@@ -138,9 +138,13 @@ def finalize_cluster_result(
                 else agent_result.get("infer_seed", "0")
             )
             result["metrics"] = {seed_key: metrics}
-            result["fingerprint"] = _parse_fingerprint(artifacts) or adapter.fingerprint()
+            result["fingerprint"] = (
+                _parse_fingerprint(artifacts) or adapter.fingerprint()
+            )
         elif mode == "train":
-            result["fingerprint"] = _parse_fingerprint(artifacts) or adapter.fingerprint()
+            result["fingerprint"] = (
+                _parse_fingerprint(artifacts) or adapter.fingerprint()
+            )
         else:
             raise ValueError(f"unknown agent result mode {mode!r}")
         result["status"] = "completed"

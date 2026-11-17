@@ -137,9 +137,7 @@ class Adapter(ABC):
             f"{type(self).__name__} does not support cluster jobs yet"
         )
 
-    def score_uploaded(
-        self, artifacts: dict, metrics: list[str]
-    ) -> dict:
+    def score_uploaded(self, artifacts: dict, metrics: list[str]) -> dict:
         """Score result files uploaded by the agent for the chosen metrics.
 
         ``artifacts`` maps file basenames (e.g. ``rank_dump.jsonl``) to text

@@ -73,7 +73,9 @@ def read_uploads(workdir: Path, names: list[str]) -> dict[str, str]:
 
 def submit(job: dict) -> tuple[str, Path]:
     command = job.get("command")
-    if not isinstance(command, list) or not all(isinstance(part, str) for part in command):
+    if not isinstance(command, list) or not all(
+        isinstance(part, str) for part in command
+    ):
         raise ValueError("job['command'] must be a list of strings")
     workdir = Path(job.get("workdir") or HOME)
     workdir.mkdir(parents=True, exist_ok=True)

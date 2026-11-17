@@ -38,9 +38,7 @@ class SlurmAgentTransportTests(unittest.TestCase):
             work = Path(tmp)
             dump = work / "rank_dump.jsonl"
             dump.write_text(
-                json.dumps(
-                    {"ranks": [1, 2], "label": 1, "sent": 1, "score": 0.9}
-                )
+                json.dumps({"ranks": [1, 2], "label": 1, "sent": 1, "score": 0.9})
                 + "\n",
                 encoding="utf-8",
             )
