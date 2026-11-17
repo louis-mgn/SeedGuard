@@ -1,0 +1,3 @@
+[theme]
+# Every element with tag color primary will have this color
+primaryColor = "#16a34a"
