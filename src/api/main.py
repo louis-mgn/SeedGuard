@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import importlib
 import json
+import re
 from dataclasses import asdict
 from pathlib import Path
 from typing import Any
@@ -24,15 +25,12 @@ from src.spec.schema import Spec
 
 app = FastAPI(title="SeedGuard API", version="1.0.0")
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
-DEFAULT_CONFIG = PROJECT_ROOT / "config.yaml"
 RESULTS_DIR = PROJECT_ROOT / "results"
 
 
 class ExperimentRequest(BaseModel):
-    config_path: str = Field(
-        default=str(DEFAULT_CONFIG),
-        description="Path to the experiment YAML file.",
-    )
+    config: str
+    name: str | None = None
     adaptive: bool = False
     min_seeds: int = Field(default=2, ge=1)
     max_seeds: int | None = Field(default=None, ge=1)
@@ -114,7 +112,8 @@ def run_experiment(request: ExperimentRequest) -> dict[str, Any]:
     """Run an experiment and save one result file per training seed.
 
     Args:
-            request: Configuration path and optional adaptive seed-stopping settings.
+            request: The experiment config as YAML text, an optional results name and
+                    optional adaptive seed-stopping settings.
 
     Returns:
             The output directory and scheduler summary, including jobs and seeds run.
@@ -124,7 +123,7 @@ def run_experiment(request: ExperimentRequest) -> dict[str, Any]:
                     limits are inconsistent (422).
     """
     try:
-        spec = Spec.from_yaml(request.config_path)
+        spec = Spec.model_validate(yaml.safe_load(request.config))
         adapter = load_adapter(spec.adapter)
         adapter.manifest.validate_spec(spec)
     except (
@@ -132,7 +131,6 @@ def run_experiment(request: ExperimentRequest) -> dict[str, Any]:
         ValueError,
         ImportError,
         yaml.YAMLError,
-        FileNotFoundError,
     ) as error:
         raise HTTPException(
             status_code=422, detail=f"Invalid spec file: {error}"
@@ -152,7 +150,8 @@ def run_experiment(request: ExperimentRequest) -> dict[str, Any]:
             stability_threshold=request.stability_threshold,
         )
 
-    out_dir = Path("results") / Path(request.config_path).stem
+    name = re.sub(r"[^\w. -]", "_", request.name or "").strip(". ") or "experiment"
+    out_dir = Path("results") / name
     summary = run_local_experiment(adapter, spec, out_dir, stopping=stopping)
     return {"output_dir": str(out_dir), **summary}
 
