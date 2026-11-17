@@ -9,7 +9,6 @@ from __future__ import annotations
 
 from typing import Optional
 
-import yaml
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
@@ -38,8 +37,3 @@ class Spec(BaseModel):
     hyperparameters: dict[str, float | int] = Field(default_factory=dict)
     seeds: Seeds
     metrics: list[str] = Field(min_length=1)
-
-    @classmethod
-    def from_yaml(cls, path: str) -> "Spec":
-        with open(path) as f:
-            return cls.model_validate(yaml.safe_load(f))
