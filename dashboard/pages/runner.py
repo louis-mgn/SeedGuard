@@ -28,7 +28,18 @@ if st.button(
         st.stop()
 
     if response.ok:
-        st.success("Done. Checkout the results on the Results page.")
+        jobs = list(response.json()["jobs"].values())
+        failed = [job for job in jobs if job.get("status") != "completed"]
+
+        if not failed:
+            st.success("Done. Checkout the results on the Results page.")
+        else:
+            reason = failed[0].get("error", "").strip().splitlines()[-1:]
+            message = (
+                f"Done, but {len(failed)} of {len(jobs)} seeds failed. "
+                f"First error: {reason[0] if reason else 'unknown'}"
+            )
+            (st.error if len(failed) == len(jobs) else st.warning)(message)
     else:
         st.error(
             response.json().get("detail", response.text)
