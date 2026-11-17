@@ -29,12 +29,21 @@ def save_jobs(connection, spec_id: str, jobs: list[dict]) -> None:
 def get_jobs(connection, experiment_id: str) -> list[dict] | None:
     with connection.cursor() as cursor:
         cursor.execute(
-            f"""SELECT j.metrics_blob
+            f"""SELECT j.train_seed, j.status, j.checkpoint_hash, j.split_hash, j.metrics_blob
                 FROM job_results j
                 JOIN specs
                  USING (spec_id)
                 WHERE {EXPERIMENT_ID} = %s ORDER BY j.train_seed""",
             (experiment_id,),
         )
-        jobs = [row[0] for row in cursor.fetchall()]
+        jobs = [
+            {
+                "train_seed": seed,
+                "status": status,
+                "checkpoint_hash": checkpoint,
+                "split_hash": split,
+                **blob,
+            }
+            for seed, status, checkpoint, split, blob in cursor.fetchall()
+        ]
     return jobs or None
