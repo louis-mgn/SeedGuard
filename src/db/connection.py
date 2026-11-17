@@ -1,15 +1,19 @@
 """Opens a connection to the SeedGuard PostgreSQL database (Azure Database for PostgreSQL)."""
 
 import os
-
 import psycopg
+from pathlib import Path
+from dotenv import load_dotenv
+
+ENV_FILE = Path(__file__).resolve().parents[2] / ".env"
 
 
 def connect():
-    """Open a connection. The caller closes it. The password is read from SEEDGUARD_DB_PASSWORD."""
+    """Open a connection. The caller closes it. The password comes from the .env file."""
+    load_dotenv(ENV_FILE)
     password = os.environ.get("SEEDGUARD_DB_PASSWORD")
     if not password:
-        raise RuntimeError("Set the database password first")
+        raise RuntimeError("Set the db password in .env file")
 
     return psycopg.connect(
         user=os.environ.get("SEEDGUARD_DB_USER", "seedguardadmin"),
