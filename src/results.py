@@ -12,6 +12,7 @@ def job_id(job: dict) -> str:
     return str(job.get("checkpoint") or job.get("train_seed"))
 
 
+class ExperimentResult:
     def __init__(self, id: str, jobs: list[dict], expected: int | None = None):
         self.id = id
         self.jobs = jobs
