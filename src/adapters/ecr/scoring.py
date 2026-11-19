@@ -41,6 +41,7 @@ def load_rank_rows(path: Path, *, phase: int | None = 1) -> list[dict[str, Any]]
 
 
 def score_rows(rows: list[dict[str, Any]], names: list[str]) -> dict[str, float]:
+    """Compute SeedGuard metric names (e.g. ``recall@10``, ``auc``) from dump rows."""
     out: dict[str, float] = {}
     for name in names:
         if name == "auc":
@@ -53,7 +54,9 @@ def score_rows(rows: list[dict[str, Any]], names: list[str]) -> dict[str, float]
             )
             continue
         metric, k = name.split("@")
-        subset = [r for r in rows if r.get("sent") == 1] if metric == "recall_true" else rows
+        subset = (
+            [r for r in rows if r.get("sent") == 1] if metric == "recall_true" else rows
+        )
         if not subset:
             out[name] = 0.0
             continue

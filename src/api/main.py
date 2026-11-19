@@ -17,6 +17,7 @@ from src.stats.stability import summarize
 
 from runner.run import load_adapter
 from src.db import connect, get_jobs, list_specs, save_jobs, save_spec
+from src.db.experiments import seed_matrix_jobs
 from src.scheduler.backends.local import run_local_experiment
 from src.scheduler.stopping import StoppingConfig
 from src.spec.schema import Spec
@@ -258,6 +259,9 @@ def get_experiment_jobs(experiment_id: str) -> dict[str, Any]:
     """
     with connect() as connection:
         jobs = get_jobs(connection, experiment_id)
+        if jobs is None:
+            # Not a legacy sync-run id: try the Option 2 queue (experiment_jobs).
+            jobs = seed_matrix_jobs(connection, experiment_id)
     if jobs is None:
         raise HTTPException(status_code=404, detail="Experiment not found.")
     return {"experiment_id": experiment_id, "jobs": jobs}

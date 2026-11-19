@@ -71,7 +71,9 @@ FLAGS = [
 ]
 
 
-def run_ecr(args: list[str], log: Path, *, cwd: Path, env_extra: dict | None = None) -> None:
+def run_ecr(
+    args: list[str], log: Path, *, cwd: Path, env_extra: dict | None = None
+) -> None:
     """Run one ECR ``train_rec.py`` invocation.
 
     Mode A (default): plain subprocess in ``cwd`` (already inside the container).
@@ -131,7 +133,9 @@ def run_ecr(args: list[str], log: Path, *, cwd: Path, env_extra: dict | None = N
     except subprocess.CalledProcessError as error:
         tail = ""
         if log.is_file():
-            tail = "\n".join(log.read_text(encoding="utf-8", errors="replace").splitlines()[-30:])
+            tail = "\n".join(
+                log.read_text(encoding="utf-8", errors="replace").splitlines()[-30:]
+            )
         raise RuntimeError(
             f"ECR exited with {error.returncode}; log {log}:\n{tail}"
         ) from error
@@ -215,14 +219,20 @@ class ECRAdapter(Adapter):
     def _evaluate(self, result, infer_seed, metrics):
         # Recover the private workdir: .../save/trainSTAMP/best -> parents[2] == work
         work = Path(result.checkpoint_path).resolve().parents[2]
-        looks_private = (work / "save" / "redial_rec").is_dir() or (work / "data").exists()
+        looks_private = (work / "save" / "redial_rec").is_dir() or (
+            work / "data"
+        ).exists()
         if not looks_private:
             # Fallback if layout differs: rebuild a workdir tagged by checkpoint hash.
             safe_hash = str(result.checkpoint_hash).replace(":", "_")
             work = ECR_RUNS / f"eval_{safe_hash}"
             prepare_workdir(work)
 
-        dump = Path(os.environ.get("ECR_RANK_DUMP", work / "save" / "redial_rec" / "rank_dump.jsonl"))
+        dump = Path(
+            os.environ.get(
+                "ECR_RANK_DUMP", work / "save" / "redial_rec" / "rank_dump.jsonl"
+            )
+        )
         if dump.exists():
             dump.unlink()
 

@@ -1,6 +1,22 @@
 """Option 2 API routes: async experiment create + agent lease/result path.
 
-Mounted alongside the existing sync ``/experiment/run`` routes. Does not replace them.
+Mounted alongside the existing sync ``/experiment/run`` routes (see
+``src/api/main.py``). This module is the *control plane* for Option 2:
+
+Public (no agent token)
+  POST   /experiments              — queue a YAML/JSON experiment (202)
+  GET    /experiments              — list recent experiments
+  GET    /experiments/{id}         — status, jobs, decisions
+  POST   /experiments/{id}/cancel  — set cancel_requested for the agent
+
+Agent-only (Bearer ``SEEDGUARD_AGENT_TOKEN``)
+  POST /agent/experiments/lease
+  POST /agent/experiments/{id}/heartbeat
+  POST /agent/experiments/{id}/jobs
+  POST /agent/experiments/{id}/decisions
+  POST /agent/experiments/{id}/complete
+
+Training never runs here; the login-node agent does that.
 """
 
 from __future__ import annotations
@@ -8,22 +24,29 @@ from __future__ import annotations
 import importlib
 import os
 import secrets
+import subprocess
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
 import yaml
+from dotenv import load_dotenv
 from fastapi import APIRouter, Header, HTTPException, Response
 from pydantic import BaseModel, Field, ValidationError
 
 from src.db import connect
 from src.db import experiments as exp_db
-from src.spec.schema import Spec
+from src.spec.schema import Spec, Stopping
 
 router = APIRouter(tags=["option2"])
 ADAPTERS_DIR = Path(__file__).resolve().parents[1] / "adapters"
+_ENV_FILE = Path(__file__).resolve().parents[2] / ".env"
+# Load once at import so local uvicorn picks up .env without shell export.
+load_dotenv(_ENV_FILE)
 
 
 def _load_manifest(name: str):
+    """Import ``src.adapters.<name>.manifest.MANIFEST`` without loading the executor."""
     available = sorted(
         p.name for p in ADAPTERS_DIR.iterdir() if (p / "manifest.py").is_file()
     )
@@ -32,25 +55,46 @@ def _load_manifest(name: str):
     return importlib.import_module(f"src.adapters.{name}.manifest").MANIFEST
 
 
-class StoppingBody(BaseModel):
-    metric: str | None = None
-    min_seeds: int = Field(default=3, ge=1)
-    max_seeds: int | None = Field(default=None, ge=1)
-    batch_size: int = Field(default=2, ge=1)
-    stability_threshold: float = Field(default=0.05, ge=0)
+@lru_cache(maxsize=1)
+def _code_commit() -> str | None:
+    """Commit the API runs, so agents can warn when their checkout differs."""
+    pinned = os.environ.get("SEEDGUARD_CODE_COMMIT", "").strip()
+    if pinned:
+        return pinned
+    try:
+        proc = subprocess.run(
+            [
+                "git",
+                "-C",
+                str(Path(__file__).resolve().parents[2]),
+                "rev-parse",
+                "HEAD",
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+    except OSError:
+        return None
+    if proc.returncode != 0:
+        return None
+    return proc.stdout.strip() or None
 
 
 class CreateExperimentBody(BaseModel):
-    """YAML text or already-parsed JSON object in ``config``."""
+    """YAML text or already-parsed JSON object in ``config``.
+
+    ``stopping`` here overrides a ``stopping:`` block inside the YAML.
+    """
 
     config: str | dict[str, Any]
-    stopping: StoppingBody | None = None
-    resources: dict[str, Any] | None = None
+    stopping: Stopping | None = None
+    resources: dict[str, Any] | None = None  # optional Slurm hints: gpus, mem, time
 
 
 class LeaseBody(BaseModel):
     agent_id: str = Field(min_length=1)
-    adapters: list[str] = Field(default_factory=list)
+    adapters: list[str] = Field(default_factory=list)  # empty = any adapter
 
 
 class HeartbeatBody(BaseModel):
@@ -60,11 +104,11 @@ class HeartbeatBody(BaseModel):
 class JobResultBody(BaseModel):
     train_seed: int
     attempt: int = Field(default=1, ge=1)
-    result: dict[str, Any]
+    result: dict[str, Any]  # full runner JSON (status, metrics, …)
 
 
 class DecisionBody(BaseModel):
-    payload: dict[str, Any]
+    payload: dict[str, Any]  # output of decide()
 
 
 class CompleteBody(BaseModel):
@@ -73,8 +117,26 @@ class CompleteBody(BaseModel):
 
 
 def _parse_config(raw: str | dict[str, Any]) -> dict[str, Any]:
+    """Normalize client payloads into a plain Spec dict.
+
+    Accepts a YAML string or a dict. PowerShell ``ConvertTo-Json`` sometimes
+    wraps ``Get-Content`` as an object with ``value`` / ``PS*`` keys — unwrap that.
+    """
     if isinstance(raw, dict):
-        return raw
+        # PowerShell ConvertTo-Json sometimes wraps a file as an object with PS* keys.
+        if "adapter" not in raw and "value" in raw and isinstance(raw["value"], str):
+            loaded = yaml.safe_load(raw["value"])
+        else:
+            loaded = {
+                key: value
+                for key, value in raw.items()
+                if not str(key).startswith("PS") and key not in {"value", "ReadCount"}
+            }
+            if "adapter" not in loaded and isinstance(raw.get("value"), str):
+                loaded = yaml.safe_load(raw["value"])
+        if not isinstance(loaded, dict):
+            raise ValueError("config must be a YAML/JSON object")
+        return loaded
     loaded = yaml.safe_load(raw)
     if not isinstance(loaded, dict):
         raise ValueError("config must be a YAML/JSON object")
@@ -84,7 +146,9 @@ def _parse_config(raw: str | dict[str, Any]) -> dict[str, Any]:
 def require_agent_token(
     authorization: str | None = Header(default=None),
 ) -> None:
-    expected = os.environ.get("SEEDGUARD_AGENT_TOKEN", "")
+    """Reject agent routes unless Authorization matches ``SEEDGUARD_AGENT_TOKEN``."""
+    load_dotenv(_ENV_FILE)  # refresh so token edits in .env apply without full restart
+    expected = os.environ.get("SEEDGUARD_AGENT_TOKEN", "").strip()
     if not expected:
         raise HTTPException(
             status_code=503,
@@ -113,15 +177,17 @@ def create_experiment(body: CreateExperimentBody) -> dict[str, Any]:
             status_code=422, detail="Invalid config:\n" + "\n".join(problems)
         ) from error
     except (ValueError, yaml.YAMLError) as error:
-        raise HTTPException(status_code=422, detail=f"Invalid config: {error}") from error
+        raise HTTPException(
+            status_code=422, detail=f"Invalid config: {error}"
+        ) from error
 
-    stopping = body.stopping.model_dump(exclude_none=True) if body.stopping else None
-    if stopping and stopping.get("max_seeds") is not None:
-        if stopping["max_seeds"] < stopping["min_seeds"]:
-            raise HTTPException(
-                status_code=422,
-                detail="max_seeds must be greater than or equal to min_seeds.",
-            )
+    rule = body.stopping or parsed.stopping
+    if rule and rule.metric and rule.metric not in parsed.metrics:
+        raise HTTPException(
+            status_code=422,
+            detail=f"stopping.metric {rule.metric!r} must be one of metrics {parsed.metrics}.",
+        )
+    stopping = rule.model_dump(exclude_none=True) if rule else None
 
     try:
         with connect() as connection:
@@ -142,12 +208,14 @@ def create_experiment(body: CreateExperimentBody) -> dict[str, Any]:
 
 @router.get("/experiments")
 def list_experiments() -> dict[str, Any]:
+    """Lightweight list (id / status / created_at) for dashboards and smoke checks."""
     with connect() as connection:
         return {"experiments": exp_db.list_option2_experiments(connection)}
 
 
 @router.get("/experiments/{experiment_id}")
 def get_experiment(experiment_id: str) -> dict[str, Any]:
+    """Full experiment detail including posted jobs and decide() audit trail."""
     with connect() as connection:
         detail = exp_db.get_experiment(connection, experiment_id)
         if detail is None:
@@ -177,6 +245,7 @@ def get_experiment(experiment_id: str) -> dict[str, Any]:
 
 @router.post("/experiments/{experiment_id}/cancel")
 def cancel_experiment(experiment_id: str) -> dict[str, Any]:
+    """Ask the holding agent to stop (checked on the next heartbeat)."""
     with connect() as connection:
         ok = exp_db.request_cancel(connection, experiment_id)
         if not ok:
@@ -195,6 +264,7 @@ def agent_lease(
     body: LeaseBody,
     authorization: str | None = Header(default=None),
 ):
+    """Claim the oldest matching queued experiment, or 204 if the queue is empty."""
     require_agent_token(authorization)
     with connect() as connection:
         leased = exp_db.lease_experiment(
@@ -204,6 +274,12 @@ def agent_lease(
             connection.commit()
             return Response(status_code=204)
         connection.commit()
+    try:
+        defaults = _load_manifest(leased["adapter"]).resources
+    except ValueError:
+        defaults = {}
+    leased["resources"] = {**defaults, **(leased.get("resources") or {})}
+    leased["code_commit"] = _code_commit()
     return leased
 
 
@@ -213,6 +289,7 @@ def agent_heartbeat(
     body: HeartbeatBody,
     authorization: str | None = Header(default=None),
 ) -> dict[str, Any]:
+    """Extend the lease and report whether cancel was requested."""
     require_agent_token(authorization)
     with connect() as connection:
         result = exp_db.heartbeat_experiment(
@@ -233,6 +310,7 @@ def agent_post_job(
     body: JobResultBody,
     authorization: str | None = Header(default=None),
 ) -> dict[str, Any]:
+    """Store one train-seed result JSON (idempotent on experiment/seed/attempt)."""
     require_agent_token(authorization)
     with connect() as connection:
         if exp_db.get_experiment(connection, experiment_id) is None:
@@ -254,6 +332,7 @@ def agent_post_decision(
     body: DecisionBody,
     authorization: str | None = Header(default=None),
 ) -> dict[str, Any]:
+    """Append one ``decide()`` payload for auditing / resume."""
     require_agent_token(authorization)
     with connect() as connection:
         if exp_db.get_experiment(connection, experiment_id) is None:
@@ -269,6 +348,7 @@ def agent_complete(
     body: CompleteBody,
     authorization: str | None = Header(default=None),
 ) -> dict[str, Any]:
+    """Mark the experiment terminal and clear the lease."""
     require_agent_token(authorization)
     with connect() as connection:
         if exp_db.get_experiment(connection, experiment_id) is None:
@@ -280,8 +360,6 @@ def agent_complete(
             stop_info=body.stop_info,
         )
         if not ok:
-            raise HTTPException(
-                status_code=409, detail="Experiment already finished."
-            )
+            raise HTTPException(status_code=409, detail="Experiment already finished.")
         connection.commit()
     return {"experiment_id": experiment_id, "status": body.status}

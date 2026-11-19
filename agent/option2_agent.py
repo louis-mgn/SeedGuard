@@ -1,11 +1,26 @@
 """Option 2 agent: lease whole experiments, run decide() + a backend, post results.
 
+Role in the architecture
+------------------------
+Azure hosts the API + Postgres (control plane). This process runs on a laptop
+or AI-Lab *login node* (execution plane). It never trains models itself; it:
+
+1. Leases one queued experiment from the API (Bearer token).
+2. Builds a backend (local subprocess or Slurm + Singularity).
+3. Calls ``run_experiment`` which loops ``decide()`` → ``backend.run_batch``.
+4. Posts each seed result, each decision, heartbeats, then ``complete``.
+
 Does not import adapters. Leaves ``agent/slurm_agent.py`` (ECR-specific) unchanged.
 
-Examples:
+Examples
+--------
+Local dummy smoke::
+
   poetry run python -m agent.option2_agent ^
     --api http://127.0.0.1:8000 --token %SEEDGUARD_AGENT_TOKEN% ^
-    --backend local --workdir artifacts/agent-runs --once
+    --backend local --workdir artifacts/agent-runs --adapters dummy --once
+
+AI-Lab Slurm + singularity::
 
   python -m agent.option2_agent --api https://... --token ... ^
     --backend slurm --image dummy=/path/dummy.sif --workdir ~/sg-runs --once
@@ -16,13 +31,16 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import subprocess
 import sys
+import threading
 import time
 import urllib.error
 import urllib.request
 from pathlib import Path
 from typing import Any
 
+from src.scheduler.backends.base import ExperimentCancelled
 from src.scheduler.backends.process import LocalProcessBackend
 from src.scheduler.backends.slurm import SlurmBackend
 from src.scheduler.experiment import run_experiment
@@ -30,10 +48,79 @@ from src.spec.schema import Spec
 
 
 def log(message: str) -> None:
+    """Timestamped stdout line (survives nohup / tmux redirection)."""
     print(f"{time.strftime('%H:%M:%S')} {message}", flush=True)
 
 
+class LeaseLost(Exception):
+    """The API no longer recognises this agent as the experiment's lease holder."""
+
+
+class LeaseKeeper(threading.Thread):
+    """Heartbeats in the background so the lease outlives long Slurm batches.
+
+    Sets ``cancelled`` when the API reports ``cancel_requested`` and ``lost``
+    when the API answers 409 (lease expired or taken by another agent).
+    """
+
+    def __init__(
+        self, api: "ApiClient", experiment_id: str, agent_id: str, interval: float
+    ):
+        super().__init__(daemon=True, name=f"lease-{experiment_id[:8]}")
+        self.api = api
+        self.experiment_id = experiment_id
+        self.agent_id = agent_id
+        self.interval = interval
+        self.cancelled = threading.Event()
+        self.lost = threading.Event()
+        self._stop = threading.Event()
+
+    def beat(self) -> None:
+        try:
+            hb = self.api.request(
+                "POST",
+                f"/agent/experiments/{self.experiment_id}/heartbeat",
+                {"agent_id": self.agent_id},
+            )
+        except RuntimeError as error:
+            if "-> 409" in str(error):
+                self.lost.set()
+            log(f"heartbeat failed for {self.experiment_id}: {error}")
+            return
+        except OSError as error:  # network blip; the next beat may succeed
+            log(f"heartbeat failed for {self.experiment_id}: {error}")
+            return
+        if hb and hb.get("cancel"):
+            self.cancelled.set()
+
+    def run(self) -> None:
+        while not self._stop.wait(self.interval):
+            self.beat()
+            if self.lost.is_set():
+                return
+
+    def stop(self) -> None:
+        self._stop.set()
+
+
+def local_commit(project_dir: Path) -> str | None:
+    try:
+        proc = subprocess.run(
+            ["git", "-C", str(project_dir), "rev-parse", "HEAD"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+    except OSError:
+        return None
+    if proc.returncode != 0:
+        return None
+    return proc.stdout.strip() or None
+
+
 class ApiClient:
+    """Thin HTTP client for Option 2 agent routes (Bearer auth, JSON bodies)."""
+
     def __init__(self, base_url: str, token: str, timeout: int = 60):
         self.base_url = base_url.rstrip("/")
         self.token = token
@@ -45,6 +132,7 @@ class ApiClient:
         path: str,
         payload: dict[str, Any] | None = None,
     ) -> dict[str, Any] | None:
+        """Call ``base_url + path``. Returns ``None`` on HTTP 204 (empty lease queue)."""
         url = f"{self.base_url}{path}"
         data = json.dumps(payload).encode() if payload is not None else None
         req = urllib.request.Request(url, data=data, method=method)
@@ -65,7 +153,7 @@ class ApiClient:
 
 
 def parse_image_map(values: list[str]) -> dict[str, str]:
-    """Parse repeated --image dummy=/path/dummy.sif flags."""
+    """Parse repeated ``--image dummy=/path/dummy.sif`` flags into ``{adapter: sif}``."""
     mapping: dict[str, str] = {}
     for raw in values:
         if "=" not in raw:
@@ -84,9 +172,17 @@ def build_backend(
     adapter: str,
     experiment_id: str,
     resources: dict[str, Any] | None,
+    should_stop=None,
+    max_parallel: int = 0,
 ):
+    """Construct the execution backend for one leased experiment.
+
+    ``local`` — laptop smoke: ``python -m runner.run`` as subprocesses.
+    ``slurm`` — cluster: one ``sbatch`` per seed running the runner inside ``.sif``.
+    ``workdir`` is already the per-experiment directory.
+    """
     if kind == "local":
-        return LocalProcessBackend(workdir=workdir)
+        return LocalProcessBackend(workdir=workdir, should_stop=should_stop)
 
     sif = image_map.get(adapter)
     if not sif:
@@ -94,8 +190,9 @@ def build_backend(
             f"No --image for adapter {adapter!r}. Pass --image {adapter}=/path/to.sif"
         )
     resources = resources or {}
+    # Map API ``resources`` JSON into sbatch flags; fall back to a small GPU job.
     sbatch_args = []
-    if "gpus" in resources:
+    if resources.get("gpus"):
         sbatch_args.append(f"--gres=gpu:{resources['gpus']}")
     if "mem" in resources:
         sbatch_args.append(f"--mem={resources['mem']}")
@@ -105,17 +202,21 @@ def build_backend(
         sbatch_args = ["--gres=gpu:1", "--mem=8G", "--time=01:00:00"]
 
     return SlurmBackend(
-        workdir=workdir / experiment_id,
+        workdir=workdir,
         project_dir=project_dir,
         sif=sif,
         sbatch_args=sbatch_args,
         binds=[f"{project_dir}:{project_dir}"],
         env={"PYTHONPATH": str(project_dir)},
         experiment_id=experiment_id,
+        should_stop=should_stop,
+        max_parallel=max_parallel,
     )
 
 
 class Option2Agent:
+    """Lease → run_experiment → post results loop."""
+
     def __init__(
         self,
         api: ApiClient,
@@ -127,32 +228,62 @@ class Option2Agent:
         project_dir: Path,
         image_map: dict[str, str],
         poll_seconds: int = 15,
+        heartbeat_seconds: float = 60,
+        max_parallel: int = 0,
     ):
         self.api = api
         self.agent_id = agent_id
-        self.adapters = adapters
+        self.adapters = adapters  # adapters this agent is willing to run
         self.backend_kind = backend_kind
         self.workdir = workdir
         self.project_dir = project_dir
         self.image_map = image_map
         self.poll_seconds = poll_seconds
+        self.heartbeat_seconds = (
+            heartbeat_seconds  # must stay well under the 15 min lease
+        )
+        self.max_parallel = max_parallel
         self.workdir.mkdir(parents=True, exist_ok=True)
 
     def lease(self) -> dict[str, Any] | None:
+        """Ask the API for the next queued experiment matching ``self.adapters``."""
         return self.api.request(
             "POST",
             "/agent/experiments/lease",
             {"agent_id": self.agent_id, "adapters": self.adapters},
         )
 
-    def run_one(self, lease: dict[str, Any]) -> dict[str, Any]:
+    def run_one(self, lease: dict[str, Any]) -> dict[str, Any] | None:
+        """Execute a single leased experiment and mark it complete/cancelled/failed.
+
+        Returns the run summary, or ``None`` if cancelled or the lease was lost.
+        """
         experiment_id = lease["experiment_id"]
         spec = Spec.model_validate(lease["spec"])
-        stopping = lease.get("stopping")
+        stopping = lease.get("stopping") or None  # {} from the DB means "no rule"
         resources = lease.get("resources")
         exp_dir = self.workdir / experiment_id
         exp_dir.mkdir(parents=True, exist_ok=True)
 
+        api_commit, ours = lease.get("code_commit"), local_commit(self.project_dir)
+        if api_commit and ours and api_commit != ours:
+            log(
+                f"warning: API runs commit {api_commit[:8]}, this checkout is {ours[:8]}"
+            )
+
+        # Resume: results a previous holder already stored count toward decide().
+        finished: dict[int, dict[str, Any]] = {}
+        next_attempt: dict[int, int] = {}
+        for job in lease.get("jobs") or []:
+            seed = int(job["train_seed"])
+            finished[seed] = job["result"]
+            next_attempt[seed] = int(job["attempt"]) + 1
+        if finished:
+            log(f"{experiment_id} resuming with stored seeds {sorted(finished)}")
+
+        keeper = LeaseKeeper(
+            self.api, experiment_id, self.agent_id, self.heartbeat_seconds
+        )
         backend = build_backend(
             self.backend_kind,
             workdir=exp_dir,
@@ -161,61 +292,77 @@ class Option2Agent:
             adapter=spec.adapter,
             experiment_id=experiment_id,
             resources=resources,
+            should_stop=keeper.cancelled.is_set,
+            max_parallel=self.max_parallel,
         )
 
         def on_seed_done(seed: int, result: dict[str, Any]) -> None:
+            # Persist each seed as soon as it finishes (not only at the end).
             self.api.request(
                 "POST",
                 f"/agent/experiments/{experiment_id}/jobs",
-                {"train_seed": seed, "attempt": 1, "result": result},
+                {
+                    "train_seed": seed,
+                    "attempt": next_attempt.get(seed, 1),
+                    "result": result,
+                },
             )
             log(f"{experiment_id} seed {seed} -> {result.get('status')}")
 
         def on_decision(decision: dict[str, Any]) -> None:
+            # Audit trail for decide(); also a cheap point to notice cancel / lost lease.
+            if keeper.lost.is_set():
+                raise LeaseLost(experiment_id)
+            if keeper.cancelled.is_set():
+                raise ExperimentCancelled(experiment_id)
             self.api.request(
                 "POST",
                 f"/agent/experiments/{experiment_id}/decisions",
                 {"payload": decision},
             )
-            hb = self.api.request(
+
+        def complete(status: str, stop_info: dict[str, Any] | None) -> None:
+            self.api.request(
                 "POST",
-                f"/agent/experiments/{experiment_id}/heartbeat",
-                {"agent_id": self.agent_id},
+                f"/agent/experiments/{experiment_id}/complete",
+                {"status": status, "stop_info": stop_info},
             )
-            if hb and hb.get("cancel"):
-                raise KeyboardInterrupt(f"cancel requested for {experiment_id}")
 
         log(f"running experiment {experiment_id} adapter={spec.adapter}")
+        keeper.beat()  # surface a cancel issued while the experiment was queued
+        keeper.start()
         try:
             summary = run_experiment(
                 spec,
                 backend,
                 stopping=stopping,
+                finished=finished,
                 on_seed_done=on_seed_done,
                 on_decision=on_decision,
                 out_dir=exp_dir / "results",
             )
-            status = "completed"
-            if any(job.get("status") == "failed" for job in summary["jobs"].values()):
-                # Still completed the loop; mark failed only if every job failed.
-                if all(job.get("status") == "failed" for job in summary["jobs"].values()):
-                    status = "failed"
-            self.api.request(
-                "POST",
-                f"/agent/experiments/{experiment_id}/complete",
-                {"status": status, "stop_info": summary.get("stop_info")},
-            )
-            log(f"{experiment_id} -> {status} ({summary.get('stop_info')})")
-            return summary
-        except KeyboardInterrupt:
-            self.api.request(
-                "POST",
-                f"/agent/experiments/{experiment_id}/complete",
-                {"status": "cancelled", "stop_info": {"reason": "cancel_requested"}},
-            )
-            raise
+        except ExperimentCancelled as reason:
+            complete("cancelled", {"reason": "cancel_requested", "detail": str(reason)})
+            log(f"{experiment_id} -> cancelled")
+            return None
+        except LeaseLost:
+            # Leave Slurm jobs running: the next holder adopts them by job name.
+            log(f"{experiment_id} lease lost; stopping without completing")
+            return None
+        finally:
+            keeper.stop()
+
+        status = "completed"
+        if summary["jobs"] and all(
+            job.get("status") == "failed" for job in summary["jobs"].values()
+        ):
+            status = "failed"
+        complete(status, summary.get("stop_info"))
+        log(f"{experiment_id} -> {status} ({summary.get('stop_info')})")
+        return summary
 
     def run(self, *, once: bool = False) -> int:
+        """Poll for leases forever, or process at most one if ``once`` is set."""
         while True:
             lease = self.lease()
             if lease is None:
@@ -263,6 +410,18 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--poll-seconds", type=int, default=15)
     parser.add_argument(
+        "--heartbeat-seconds",
+        type=float,
+        default=60,
+        help="Lease heartbeat interval while an experiment runs (lease lasts 15 min)",
+    )
+    parser.add_argument(
+        "--max-parallel",
+        type=int,
+        default=0,
+        help="Max concurrent Slurm jobs per experiment (0 = whole batch at once)",
+    )
+    parser.add_argument(
         "--once",
         action="store_true",
         help="Process at most one leased experiment (or exit if queue empty)",
@@ -287,6 +446,8 @@ def main(argv: list[str] | None = None) -> int:
         project_dir=Path(args.project_dir).resolve(),
         image_map=image_map,
         poll_seconds=args.poll_seconds,
+        heartbeat_seconds=args.heartbeat_seconds,
+        max_parallel=args.max_parallel,
     )
 
     try:

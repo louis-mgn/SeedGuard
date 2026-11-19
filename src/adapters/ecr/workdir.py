@@ -24,9 +24,7 @@ def train_config_hash(spec: Spec) -> str:
         "hyperparameters": spec.hyperparameters,
         "split": spec.seeds.split,
     }
-    return hashlib.sha256(
-        json.dumps(payload, sort_keys=True).encode()
-    ).hexdigest()[:10]
+    return hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()[:10]
 
 
 def _relink(target: Path, link: Path) -> None:

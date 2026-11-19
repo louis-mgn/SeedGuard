@@ -100,7 +100,9 @@ class Option2AgentTests(unittest.TestCase):
             self.assertTrue(any(p.endswith("/jobs") for p in paths))
             self.assertTrue(any(p.endswith("/decisions") for p in paths))
             self.assertTrue(any(p.endswith("/complete") for p in paths))
-            complete_payload = [body for p, body in posts if p.endswith("/complete")][-1]
+            complete_payload = [body for p, body in posts if p.endswith("/complete")][
+                -1
+            ]
             self.assertEqual(complete_payload["status"], "completed")
 
 

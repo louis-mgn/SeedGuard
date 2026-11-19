@@ -32,12 +32,14 @@ def score_finished_job(job: dict[str, Any], metric: str) -> float | None:
 
 
 def _completed_seeds(finished: dict[int, dict[str, Any]]) -> list[int]:
+    """Only successful jobs count toward min_seeds / max_seeds / stability."""
     return sorted(
         seed for seed, job in finished.items() if job.get("status") == "completed"
     )
 
 
 def _rule_from_mapping(raw: dict[str, Any] | StoppingConfig | None) -> StoppingConfig:
+    """Normalize API/YAML stopping dicts into ``StoppingConfig``."""
     if raw is None:
         return StoppingConfig()
     if isinstance(raw, StoppingConfig):
@@ -87,15 +89,11 @@ def decide(
 
     cfg = _rule_from_mapping(stopping_rule)
     metric = (
-        stopping_rule.get("metric")
-        if isinstance(stopping_rule, dict)
-        else None
+        stopping_rule.get("metric") if isinstance(stopping_rule, dict) else None
     ) or spec.metrics[0]
 
     completed = _completed_seeds(finished_results)
-    scores = [
-        score_finished_job(finished_results[seed], metric) for seed in completed
-    ]
+    scores = [score_finished_job(finished_results[seed], metric) for seed in completed]
 
     # Cap max_seeds against the pool; failed attempts do not fill the cap.
     effective = StoppingConfig(
@@ -133,4 +131,8 @@ def decide(
         info = {**info, "reason": "seed_pool_exhausted"}
         return {"action": "stop", "seeds": [], "info": info}
 
-    return {"action": "run", "seeds": batch, "info": {**info, "reason": "need_more_seeds"}}
+    return {
+        "action": "run",
+        "seeds": batch,
+        "info": {**info, "reason": "need_more_seeds"},
+    }

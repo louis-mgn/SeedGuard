@@ -1,7 +1,13 @@
-# Moved
+# Moved / superseded
 
-This plan was merged into the team document:
+Build order and cluster checks live in:
 
 → **[seedguard-option2-team-plan.md](./seedguard-option2-team-plan.md)**
 
-That file combines the architecture briefing with the prove-one-thing build order (cluster checks → API/SQL → `decide.py` → dummy on node → agent E2E → ECR last).
+How Option 2 works (architecture, modules, smoke commands):
+
+→ **[option2-guide.md](./option2-guide.md)**
+
+AI-Lab Singularity notes:
+
+→ **[ailab-singularity.md](./ailab-singularity.md)**

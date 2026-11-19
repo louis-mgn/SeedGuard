@@ -29,4 +29,5 @@ MANIFEST = Manifest(
         "train": ["weight initialization", "mini-batch order"],
         "infer": ["Gaussian noise on weights at inference (MC sampling)"],
     },
+    resources={"gpus": 1, "mem": "4G", "time": "00:15:00"},
 )

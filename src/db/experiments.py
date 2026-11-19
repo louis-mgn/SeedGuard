@@ -1,11 +1,30 @@
-"""Option 2 experiment queue: create, lease, results, decisions, complete.
+"""Option 2 experiment queue against the live Azure schema.
 
-Leaves specs.py / jobs.py unchanged (sync /experiment/run still uses those).
+This module is the only place that mutates Option 2 rows. The FastAPI
+routes in ``src/api/option2.py`` call these helpers; the agent never
+talks to Postgres directly.
+
+Live ``experiments`` columns (do not invent extras):
+  experiment_id, spec_id, status, stopping, resources,
+  lease_holder, lease_expires_at, cancel_requested, stop_reason,
+  created_at, updated_at
+
+Related tables
+--------------
+- ``specs`` — hashed YAML config (via ``save_spec``)
+- ``experiment_jobs`` — one row per (experiment, train_seed, attempt)
+- ``experiment_decisions`` — audit log of ``decide()`` payloads
+
+Status flow: ``queued`` → ``running`` (leased) → ``completed``|``failed``|``cancelled``.
+Expired leases are reset to ``queued`` so another agent can pick them up.
+
+Leaves ``specs.py`` / legacy ``jobs.py`` unchanged.
 """
 
 from __future__ import annotations
 
 import json
+import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
@@ -27,19 +46,24 @@ def create_experiment(
     stopping: dict[str, Any] | None = None,
     resources: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Validate is caller's job. Store spec + queued experiment. Returns ids."""
+    """Insert a queued experiment. Spec validation is the caller's job.
+
+    ``stopping`` / ``resources`` are NOT NULL on Azure, so empty dicts are stored
+    when the client omits them.
+    """
     spec_id, _legacy_name = save_spec(connection, config)
     with connection.cursor() as cursor:
         cursor.execute(
             """
-            INSERT INTO experiments (spec_id, status, stopping, resources)
-            VALUES (%s, 'queued', %s, %s)
+            INSERT INTO experiments (spec_id, status, stopping, resources, updated_at)
+            VALUES (%s, 'queued', %s, %s, %s)
             RETURNING experiment_id::text, status, created_at
             """,
             (
                 spec_id,
-                Jsonb(stopping) if stopping is not None else None,
-                Jsonb(resources) if resources is not None else None,
+                Jsonb(stopping if stopping is not None else {}),
+                Jsonb(resources if resources is not None else {}),
+                _utcnow(),
             ),
         )
         experiment_id, status, created_at = cursor.fetchone()
@@ -47,17 +71,18 @@ def create_experiment(
         "experiment_id": experiment_id,
         "spec_id": str(spec_id),
         "status": status,
-        "created_at": created_at.isoformat(),
+        "created_at": created_at.isoformat() if created_at else None,
     }
 
 
 def get_experiment(connection, experiment_id: str) -> dict[str, Any] | None:
+    """Join experiment + spec; parse ``stop_reason`` JSON into ``stop_info`` when possible."""
     with connection.cursor() as cursor:
         cursor.execute(
             """
             SELECT e.experiment_id::text, e.status, e.stopping, e.resources,
                    e.cancel_requested, e.lease_holder, e.lease_expires_at,
-                   e.stop_info, e.created_at, e.completed_at,
+                   e.stop_reason, e.created_at, e.updated_at,
                    s.raw_config, s.adapter_name, s.backbone_name
             FROM experiments e
             JOIN specs s USING (spec_id)
@@ -76,13 +101,21 @@ def get_experiment(connection, experiment_id: str) -> dict[str, Any] | None:
         cancel_requested,
         lease_holder,
         lease_expires_at,
-        stop_info,
+        stop_reason,
         created_at,
-        completed_at,
+        updated_at,
         raw_config,
         adapter_name,
         backbone_name,
     ) = row
+    stop_info: dict[str, Any] | None
+    if stop_reason is None:
+        stop_info = None
+    else:
+        try:
+            stop_info = json.loads(stop_reason)
+        except TypeError, json.JSONDecodeError:
+            stop_info = {"reason": stop_reason}
     return {
         "experiment_id": exp_id,
         "status": status,
@@ -92,8 +125,9 @@ def get_experiment(connection, experiment_id: str) -> dict[str, Any] | None:
         "lease_holder": lease_holder,
         "lease_expires_at": lease_expires_at.isoformat() if lease_expires_at else None,
         "stop_info": stop_info,
+        "stop_reason": stop_reason,
         "created_at": created_at.isoformat() if created_at else None,
-        "completed_at": completed_at.isoformat() if completed_at else None,
+        "updated_at": updated_at.isoformat() if updated_at else None,
         "spec": raw_config,
         "adapter": adapter_name,
         "backbone": backbone_name,
@@ -101,12 +135,13 @@ def get_experiment(connection, experiment_id: str) -> dict[str, Any] | None:
 
 
 def list_option2_experiments(connection) -> list[dict[str, Any]]:
+    """Newest-first id/status/created_at list (no job blobs)."""
     with connection.cursor() as cursor:
         cursor.execute(
             """
             SELECT experiment_id::text, status, created_at
             FROM experiments
-            ORDER BY created_at DESC
+            ORDER BY created_at DESC NULLS LAST
             """
         )
         return [
@@ -126,27 +161,24 @@ def lease_experiment(
     adapters: list[str] | None = None,
     lease_seconds: int = DEFAULT_LEASE_SECONDS,
 ) -> dict[str, Any] | None:
-    """Lease the oldest queued (or expired) experiment this agent can run.
-
-    Returns None when nothing is available (API maps this to 204).
-    """
+    """Lease the oldest queued (or expired) experiment this agent can run."""
     now = _utcnow()
     expires = now + timedelta(seconds=lease_seconds)
     adapters = adapters or []
 
     with connection.cursor() as cursor:
-        # Expired running leases become leaseable again.
         cursor.execute(
             """
             UPDATE experiments
-               SET status = 'queued',
+               SET status = CASE WHEN cancel_requested THEN 'cancelled' ELSE 'queued' END,
                    lease_holder = NULL,
-                   lease_expires_at = NULL
+                   lease_expires_at = NULL,
+                   updated_at = %s
              WHERE status = 'running'
                AND lease_expires_at IS NOT NULL
                AND lease_expires_at < %s
             """,
-            (now,),
+            (now, now),
         )
 
         if adapters:
@@ -157,7 +189,7 @@ def lease_experiment(
                   JOIN specs s USING (spec_id)
                  WHERE e.status = 'queued'
                    AND s.adapter_name = ANY(%s)
-                 ORDER BY e.created_at
+                 ORDER BY e.created_at NULLS LAST
                  FOR UPDATE OF e SKIP LOCKED
                  LIMIT 1
                 """,
@@ -169,7 +201,7 @@ def lease_experiment(
                 SELECT e.experiment_id
                   FROM experiments e
                  WHERE e.status = 'queued'
-                 ORDER BY e.created_at
+                 ORDER BY e.created_at NULLS LAST
                  FOR UPDATE OF e SKIP LOCKED
                  LIMIT 1
                 """
@@ -185,10 +217,10 @@ def lease_experiment(
                SET status = 'running',
                    lease_holder = %s,
                    lease_expires_at = %s,
-                   cancel_requested = FALSE
+                   updated_at = %s
              WHERE experiment_id = %s
             """,
-            (agent_id, expires, experiment_uuid),
+            (agent_id, expires, now, experiment_uuid),
         )
 
     detail = get_experiment(connection, str(experiment_uuid))
@@ -200,6 +232,8 @@ def lease_experiment(
         "stopping": detail["stopping"],
         "resources": detail["resources"],
         "adapter": detail["adapter"],
+        # Results already stored by a previous lease holder, so the agent resumes.
+        "jobs": latest_experiment_jobs(connection, detail["experiment_id"]),
     }
 
 
@@ -210,19 +244,21 @@ def heartbeat_experiment(
     agent_id: str,
     lease_seconds: int = DEFAULT_LEASE_SECONDS,
 ) -> dict[str, Any] | None:
+    """Extend lease for this holder; return ``cancel`` flag from ``cancel_requested``."""
     now = _utcnow()
     expires = now + timedelta(seconds=lease_seconds)
     with connection.cursor() as cursor:
         cursor.execute(
             """
             UPDATE experiments
-               SET lease_expires_at = %s
+               SET lease_expires_at = %s,
+                   updated_at = %s
              WHERE experiment_id = %s::uuid
                AND status = 'running'
                AND lease_holder = %s
          RETURNING cancel_requested
             """,
-            (expires, experiment_id, agent_id),
+            (expires, now, experiment_id, agent_id),
         )
         row = cursor.fetchone()
     if row is None:
@@ -235,16 +271,22 @@ def heartbeat_experiment(
 
 
 def request_cancel(connection, experiment_id: str) -> bool:
+    """Queued → cancelled at once; running → flag the agent sees on heartbeat.
+
+    Returns False if the experiment is already terminal (or unknown).
+    """
     with connection.cursor() as cursor:
         cursor.execute(
             """
             UPDATE experiments
-               SET cancel_requested = TRUE
+               SET cancel_requested = TRUE,
+                   status = CASE WHEN status = 'queued' THEN 'cancelled' ELSE status END,
+                   updated_at = %s
              WHERE experiment_id = %s::uuid
                AND status IN ('queued', 'running')
          RETURNING experiment_id
             """,
-            (experiment_id,),
+            (_utcnow(), experiment_id),
         )
         return cursor.fetchone() is not None
 
@@ -262,32 +304,31 @@ def save_experiment_job(
     with connection.cursor() as cursor:
         cursor.execute(
             """
+            SELECT id::text, status FROM experiment_jobs
+             WHERE experiment_id = %s::uuid
+               AND train_seed = %s AND attempt = %s
+             LIMIT 1
+            """,
+            (experiment_id, train_seed, attempt),
+        )
+        found = cursor.fetchone()
+        if found is not None:
+            return {
+                "stored": False,
+                "job_id": found[0],
+                "status": found[1],
+            }
+        cursor.execute(
+            """
             INSERT INTO experiment_jobs
                 (experiment_id, train_seed, attempt, status, result_blob)
             VALUES (%s::uuid, %s, %s, %s, %s)
-            ON CONFLICT (experiment_id, train_seed, attempt)
-            DO NOTHING
             RETURNING id::text
             """,
             (experiment_id, train_seed, attempt, status, Jsonb(result)),
         )
-        inserted = cursor.fetchone()
-        if inserted is None:
-            cursor.execute(
-                """
-                SELECT id::text, status FROM experiment_jobs
-                 WHERE experiment_id = %s::uuid
-                   AND train_seed = %s AND attempt = %s
-                """,
-                (experiment_id, train_seed, attempt),
-            )
-            job_id, existing_status = cursor.fetchone()
-            return {
-                "stored": False,
-                "job_id": job_id,
-                "status": existing_status,
-            }
-    return {"stored": True, "job_id": inserted[0], "status": status}
+        job_id = cursor.fetchone()[0]
+    return {"stored": True, "job_id": job_id, "status": status}
 
 
 def list_experiment_jobs(connection, experiment_id: str) -> list[dict[str, Any]]:
@@ -313,9 +354,40 @@ def list_experiment_jobs(connection, experiment_id: str) -> list[dict[str, Any]]
         ]
 
 
+def latest_experiment_jobs(connection, experiment_id: str) -> list[dict[str, Any]]:
+    """One row per train seed: its highest attempt."""
+    latest: dict[int, dict[str, Any]] = {}
+    for job in list_experiment_jobs(connection, experiment_id):
+        latest[job["train_seed"]] = job  # rows are ordered by seed, attempt
+    return [latest[seed] for seed in sorted(latest)]
+
+
+def seed_matrix_jobs(connection, experiment_id: str) -> list[dict[str, Any]] | None:
+    """Option 2 jobs in the legacy ``get_jobs`` row shape (for the dashboard matrix).
+
+    Returns None if ``experiment_id`` is not an Option 2 experiment UUID.
+    """
+    try:
+        uuid.UUID(experiment_id)
+    except ValueError:
+        return None
+    if get_experiment(connection, experiment_id) is None:
+        return None
+    return [
+        {
+            **(job["result"] or {}),
+            "train_seed": job["train_seed"],
+            "status": job["status"],
+            "attempt": job["attempt"],
+        }
+        for job in latest_experiment_jobs(connection, experiment_id)
+    ]
+
+
 def save_decision(
     connection, experiment_id: str, payload: dict[str, Any]
 ) -> dict[str, Any]:
+    """Append one decide() payload (always inserts; never overwrites)."""
     with connection.cursor() as cursor:
         cursor.execute(
             """
@@ -339,31 +411,29 @@ def complete_experiment(
     status: str,
     stop_info: dict[str, Any] | None = None,
 ) -> bool:
+    """Terminal update. Stores ``stop_info`` as JSON text in ``stop_reason``; clears lease."""
     if status not in {"completed", "failed", "cancelled"}:
         raise ValueError(f"invalid terminal status {status!r}")
+    reason = None
+    if stop_info is not None:
+        reason = json.dumps(stop_info, sort_keys=True, default=str)
     with connection.cursor() as cursor:
         cursor.execute(
             """
             UPDATE experiments
                SET status = %s,
-                   stop_info = %s,
-                   completed_at = %s,
+                   stop_reason = %s,
+                   updated_at = %s,
                    lease_holder = NULL,
                    lease_expires_at = NULL
              WHERE experiment_id = %s::uuid
                AND status IN ('queued', 'running')
          RETURNING experiment_id
             """,
-            (
-                status,
-                Jsonb(stop_info) if stop_info is not None else None,
-                _utcnow(),
-                experiment_id,
-            ),
+            (status, reason, _utcnow(), experiment_id),
         )
         return cursor.fetchone() is not None
 
 
 def dump_for_debug(payload: dict[str, Any]) -> str:
-    """Helper for logs/tests."""
     return json.dumps(payload, sort_keys=True, default=str)

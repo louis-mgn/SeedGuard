@@ -22,4 +22,5 @@ MANIFEST = Manifest(
         "train": ["init of new prompt parameters", "data order", "GPU non-determinism"],
         "infer": [],
     },
+    resources={"gpus": 1, "mem": "48G", "time": "08:00:00"},
 )

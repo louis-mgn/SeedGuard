@@ -10,8 +10,8 @@ CREATE TABLE IF NOT EXISTS experiments (
     spec_id UUID NOT NULL REFERENCES specs(spec_id) ON DELETE CASCADE,
     status TEXT NOT NULL DEFAULT 'queued'
         CHECK (status IN ('queued', 'running', 'completed', 'failed', 'cancelled')),
-    stopping JSONB,
-    resources JSONB,
+    stopping JSONB DEFAULT '{}'::jsonb,
+    resources JSONB DEFAULT '{}'::jsonb,
     cancel_requested BOOLEAN NOT NULL DEFAULT FALSE,
     lease_holder TEXT,
     lease_expires_at TIMESTAMPTZ,

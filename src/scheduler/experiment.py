@@ -1,6 +1,17 @@
 """Backend-agnostic experiment loop driven by ``decide()``.
 
-Does not import adapters. Used by the Option 2 agent; leaves
+This is the *brain* of Option 2 on the agent side:
+
+  while True:
+      decision = decide(spec, stopping, jobs_so_far)
+      if decision.action == "stop": break
+      results = backend.run_batch(spec, decision.seeds)
+      merge results into jobs_so_far
+
+Callbacks (`on_seed_done`, `on_decision`) let the agent POST to the API
+without this module knowing about HTTP.
+
+Does not import adapters. Leaves
 ``src.scheduler.backends.local.run_local_experiment`` unchanged.
 """
 
@@ -33,11 +44,11 @@ def run_experiment(
 
     Args:
             spec: Validated experiment spec.
-            backend: Executes each batch of train seeds.
+            backend: Executes each batch of train seeds (local or Slurm).
             stopping: Optional stopping rule dict (YAML/API shape). ``None`` = all seeds.
-            finished: Prior results (for resume); mutated in place.
+            finished: Prior results (for resume); copied then extended.
             on_seed_done: Optional callback after each seed result is known.
-            on_decision: Optional callback after each decide() call.
+            on_decision: Optional callback after each decide() call (incl. final stop).
             out_dir: If set, write ``seedN.json`` files here as results arrive.
     """
     jobs: dict[int, dict[str, Any]] = dict(finished or {})

@@ -27,6 +27,9 @@ class Manifest:
     backbones: dict  # {"BPR": {"library_model": "BPR", "allowed_params": ["embedding_size", ...]}}
     valid_metrics: tuple
     stochastic_sources: dict  # {"split": [...], "train": [...], "infer": [...]}
+    # Default Slurm request per seed job, e.g. {"gpus": 1, "mem": "48G", "time": "08:00:00"}.
+    # An experiment's own ``resources`` override these key by key.
+    resources: dict = field(default_factory=dict)
 
     def validate_spec(self, spec: Spec) -> None:
         """Everything checkable WITHOUT the heavy library. Raises ValueError."""

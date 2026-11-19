@@ -17,11 +17,19 @@ from typing import Any
 
 import yaml
 
+from src.scheduler.backends.base import (
+    ExperimentCancelled,
+    ShouldStop,
+    frozen_spec_dict,
+)
 from src.spec.schema import Spec
 
 
 class LocalProcessBackend:
-    """Runs the runner CLI in separate processes (sequential)."""
+    """Runs the runner CLI in separate processes (sequential).
+
+    Same ``seedN.json`` contract as ``SlurmBackend``, so the agent loop is identical.
+    """
 
     def __init__(
         self,
@@ -29,25 +37,32 @@ class LocalProcessBackend:
         workdir: str | Path | None = None,
         python: str | None = None,
         env: dict[str, str] | None = None,
+        should_stop: ShouldStop | None = None,
     ):
-        self.workdir = Path(workdir) if workdir else Path(tempfile.mkdtemp(prefix="sg-local-"))
+        self.workdir = (
+            Path(workdir) if workdir else Path(tempfile.mkdtemp(prefix="sg-local-"))
+        )
         self.workdir.mkdir(parents=True, exist_ok=True)
         self.python = python or sys.executable
         self.env = {**os.environ, "PYTHONPATH": os.environ.get("PYTHONPATH", ".")}
         if env:
             self.env.update(env)
+        self.should_stop = should_stop
 
     def run_batch(self, spec: Spec, seeds: list[int]) -> dict[int, dict[str, Any]]:
+        """Freeze the spec to YAML, then run one ``runner.run`` process per seed."""
         run_dir = self.workdir / f"batch_{os.getpid()}_{seeds[0] if seeds else 0}"
         run_dir.mkdir(parents=True, exist_ok=True)
         spec_path = run_dir / "spec.yaml"
         spec_path.write_text(
-            yaml.safe_dump(spec.model_dump(mode="json"), sort_keys=True),
+            yaml.safe_dump(frozen_spec_dict(spec), sort_keys=True),
             encoding="utf-8",
         )
 
         results: dict[int, dict[str, Any]] = {}
         for seed in seeds:
+            if self.should_stop and self.should_stop():
+                raise ExperimentCancelled(f"cancelled before seed {seed}")
             out = run_dir / f"seed{seed}.json"
             cmd = [
                 self.python,

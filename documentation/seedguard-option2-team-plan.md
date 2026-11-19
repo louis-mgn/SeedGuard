@@ -164,6 +164,9 @@ flowchart TD
   S4 --> S5[5. ecr.sif + Patch 7 + tiny ECR smoke]
 ```
 
+> **How it works (module map, API flow, local/lab smoke):** see
+> [option2-guide.md](./option2-guide.md).
+
 ### Step 0 — Run the five cluster checks
 
 **Proves:** Option 2 is possible on this cluster at all.

@@ -123,7 +123,9 @@ def score(rows, names):
             )
             continue
         metric, k = name.split("@")
-        subset = [r for r in rows if r["sent"] == 1] if metric == "recall_true" else rows
+        subset = (
+            [r for r in rows if r["sent"] == 1] if metric == "recall_true" else rows
+        )
         out[name] = sum(
             METRICS[metric](r["ranks"], [r["label"]], int(k)) for r in subset
         ) / len(subset)
@@ -154,7 +156,9 @@ class ECRAdapter(Adapter):
             glob.glob(f"{run}/ckpt*/final/model.pt")
         )
         ckpt_hash = hashlib.sha256(Path(ckpt[-1]).read_bytes()).hexdigest()[:16]
-        return TrainResult(os.path.dirname(ckpt[-1]), ckpt_hash, "redial", split_seed, spec)
+        return TrainResult(
+            os.path.dirname(ckpt[-1]), ckpt_hash, "redial", split_seed, spec
+        )
 
     def _evaluate(self, result, infer_seed, metrics):
         run = ECR_RUNS / f"eval_{result.checkpoint_hash}"

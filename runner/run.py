@@ -1,9 +1,12 @@
 """
 Job runner: ONE job = ONE training seed + all its inference seeds.
 
-This file does not loop over train seeds, does not print a seed matrix and does
-not decide where results are saved: that is the job of whoever launches jobs
-(the local scheduler today, the Slurm agent later).
+This is the *innermost* unit of Mode A. On the cluster it runs inside
+Singularity (started by SlurmBackend). Locally, LocalProcessBackend starts
+the same CLI as a subprocess.
+
+This file does not loop over train seeds, does not decide stopping, and does
+not talk to the API — those belong to ``run_experiment`` / the Option 2 agent.
 
 Usage:
     - imported:  from runner.run import load_adapter, run_job
