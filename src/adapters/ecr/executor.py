@@ -1,11 +1,22 @@
 """ECR adapter — Mode A (Option 2).
 
-The runner already runs inside the container on a GPU node. This adapter only
-launches ``train_rec.py`` as a plain subprocess (``ECR_LAUNCHER=local``).
+Who calls this
+--------------
+``python -m runner.run`` already runs *inside* a Singularity container on a
+GPU node. This adapter therefore only starts ``train_rec.py`` as a normal
+subprocess (``ECR_LAUNCHER=local``). It must not call ``sbatch`` itself.
 
-The previous Mode-B implementation (adapter calls ``sbatch`` itself) is kept in
-``executor_mode_b_legacy.py`` for reference. Set ``ECR_LAUNCHER=slurm`` only if
-you intentionally want that old behaviour on a login node.
+Mode B (legacy)
+---------------
+The older design where the adapter submitted Slurm jobs lives in
+``executor_mode_b_legacy.py``. Set ``ECR_LAUNCHER=slurm`` only if you
+intentionally want that behaviour on a login node (not for Option 2).
+
+Private workdirs
+----------------
+Each train seed gets its own cwd under ``ECR_RUNS`` (see ``workdir.py``) so
+concurrent jobs do not race on shared ``save/redial_rec/``. Ranking dumps
+come from Patch 7 via ``ECR_RANK_DUMP`` / ``scoring.py``.
 """
 
 from __future__ import annotations
@@ -17,15 +28,16 @@ import subprocess
 from pathlib import Path
 
 from src.adapters.base import Adapter, TrainResult
+from src.adapters.ecr.manifest import MANIFEST
 from src.adapters.ecr.scoring import load_rank_rows, score_rows
 from src.adapters.ecr.workdir import ECR_RUNS, ECR_SRC, job_workdir, prepare_workdir
-from src.adapters.ecr.manifest import MANIFEST
 
 ECR_SIF = os.environ.get("ECR_SIF", str(Path.home() / "ecr/ecr.sif"))
 # Mode A default for Option 2. Use ECR_LAUNCHER=slurm only for legacy Mode B.
 LAUNCHER = os.environ.get("ECR_LAUNCHER", "local")
 ECR_PYTHON = os.environ.get("ECR_PYTHON", "python")
 
+# Fixed ECR CLI flags shared by train and eval (dataset / batch / lengths).
 FLAGS = [
     "--dataset",
     "redial_gen",
@@ -60,7 +72,11 @@ FLAGS = [
 
 
 def run_ecr(args: list[str], log: Path, *, cwd: Path, env_extra: dict | None = None) -> None:
-    """Run one ECR script. Mode A: plain subprocess. Mode B: sbatch --wait (legacy)."""
+    """Run one ECR ``train_rec.py`` invocation.
+
+    Mode A (default): plain subprocess in ``cwd`` (already inside the container).
+    Mode B (``ECR_LAUNCHER=slurm``): ``sbatch --wait`` wrapping singularity — legacy only.
+    """
     env = {
         **os.environ,
         "WANDB_MODE": "offline",
@@ -122,6 +138,7 @@ def run_ecr(args: list[str], log: Path, *, cwd: Path, env_extra: dict | None = N
 
 
 def _git(*args: str) -> str | None:
+    """Best-effort git probe of the ECR source tree (for fingerprints)."""
     try:
         proc = subprocess.run(
             [
@@ -142,6 +159,7 @@ def _git(*args: str) -> str | None:
 
 
 def _find_checkpoint(output_root: Path) -> tuple[str, str]:
+    """Return ``(checkpoint_dir, short_hash_tag)`` for the newest best/final model."""
     best = sorted(glob.glob(str(output_root / "train*" / "best" / "model.pt")))
     final = sorted(glob.glob(str(output_root / "train*" / "final" / "model.pt")))
     # Also accept older ckpt*/ layout from the legacy executor.
@@ -161,6 +179,8 @@ def _find_checkpoint(output_root: Path) -> tuple[str, str]:
 
 
 class ECRAdapter(Adapter):
+    """Train / evaluate one ECR seed using Mode A (in-container subprocess)."""
+
     manifest = MANIFEST
 
     def _train(self, lib_cfg, spec, train_seed, split_seed, on_epoch):
@@ -228,6 +248,7 @@ class ECRAdapter(Adapter):
         return score_rows(rows, metrics)
 
     def fingerprint(self):
+        """Provenance blob stored on every job result (commit, image, launcher)."""
         status = _git("status", "--porcelain")
         return {
             "adapter": "ecr",
