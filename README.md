@@ -27,30 +27,82 @@ The configured pre-commit hook checks staged files. The commit-msg hook enforces
 
 ## Run
 
-Experiments are now only started from dashboard.
-(For the time being, drag and drop yaml files)
+Results are saved in Azure Postgres, so the database must be set up before you start the API (see [Database setup](#database-setup)).
 
-Results are saved in the db, so the database must be set up before you start the API (see [Database setup](#database-setup-first-time)).
+Copy `.env.example` → `.env` and set at least `SEEDGUARD_DB_PASSWORD` and `SEEDGUARD_AGENT_TOKEN`.
 
-Start the API and the dashboard
-```bash
-poetry run python -m src.api.main
+### Option 2 (recommended): API + agent + dashboard
+
+Three processes. From the repo root on Windows (PowerShell):
+
+**1. API** (talks to Azure DB):
+
+```powershell
+$env:PYTHONPATH = "."
+poetry run uvicorn src.api.main:app --host 127.0.0.1 --port 8000 --reload
 ```
 
-```bash
-poetry run python -m streamlit run dashboard/app.py
+**2. Agent** (leases experiments and trains; keep this running):
+
+```powershell
+$env:PYTHONPATH = "."
+Get-Content .env | Where-Object { $_ -match '^SEEDGUARD_AGENT_TOKEN=' } | ForEach-Object {
+  Set-Item Env:SEEDGUARD_AGENT_TOKEN ($_ -replace '^SEEDGUARD_AGENT_TOKEN=','')
+}
+poetry run python -m agent.option2_agent `
+  --api http://127.0.0.1:8000 `
+  --token $env:SEEDGUARD_AGENT_TOKEN `
+  --backend local `
+  --workdir artifacts/agent-runs `
+  --adapters dummy
 ```
 
-The API listens on `http://127.0.0.1:8000`. Interactive endpoint documentation
-is available at `http://127.0.0.1:8000/docs`.
+**3. Dashboard**:
 
-### How to Run an experiment for dummies
+```powershell
+$env:PYTHONPATH = "."
+poetry run streamlit run dashboard/app.py
+```
 
-1. Open the **Runner** page of the dashboard.
-2. Drop a YAML config into the upload box.
-3. Click **Run experiment** button. After it is done, see the results on the **Results** page.
+API docs: http://127.0.0.1:8000/docs · Dashboard: http://localhost:8501
 
-The dashboard sends the YAML file to `POST /experiment/run` The API validates the config before running it and answers with an error message if it is invalid or of there is an issue with an API.
+### How to run a dummy experiment (dashboard)
+
+1. Open **Runner**.
+2. Upload **`tests/dummy_linear.yaml`** (this is the config file to drop in).
+3. Leave **Queue for agent (Option 2)** selected; set stopping if you want.
+4. Click **Queue experiment**. The agent (terminal 2) must be running or status stays `queued`.
+5. Open **Results**, pick the experiment, click **Refresh** if needed.
+
+Legacy **Run now inside the API (sync)** still calls `POST /experiment/run` (no agent). Prefer Option 2 for the real pipeline.
+
+Full architecture and lab notes: [documentation/option2-guide.md](documentation/option2-guide.md).
+
+### What remains to test (Azure / Slurm / ECR)
+
+Already proven on a laptop: Azure DB + local API + local agent (`--backend local`) + dummy + dashboard queue.
+
+| Still to do | Why |
+|-------------|-----|
+| **AI-Lab Step 4** | Same agent with `--backend slurm --image dummy=$HOME/dummy.sif` against an API URL the **lab can reach** (not `127.0.0.1`) |
+| **Public / Azure-hosted API** | Needed so the login node can `POST`/`GET` the control plane |
+| **Step 5 ECR** | Rebuild `ecr.sif`, apply Patch 7 on the lab, short smoke (`max_train_steps: 20`) through the same agent |
+
+Example lab agent command (after API is reachable from the cluster):
+
+```bash
+export PYTHONPATH=.
+export SEEDGUARD_AGENT_TOKEN=...
+python -m agent.option2_agent \
+  --api https://<azure-or-public-api> \
+  --token "$SEEDGUARD_AGENT_TOKEN" \
+  --backend slurm \
+  --image dummy=$HOME/dummy.sif \
+  --workdir $HOME/sg-runs \
+  --project-dir $HOME/SeedGuard \
+  --adapters dummy \
+  --once
+```
 
 ## Database setup
 
@@ -79,8 +131,10 @@ poetry run python -m unittest tests.test_scheduler -v
 
 ## Dashboard
 
-The dashboard has two pages. **Runner** starts an experiment and **Results** shows the seed matrix and stability of every experiment saved in the database.
-(for now - we aim to have a db for that eventually)
+Two pages: **Runner** (upload YAML → queue or sync run) and **Results** (seed matrix + stability).
+
+- Config to upload for dummy: `tests/dummy_linear.yaml`
+- Remaining Azure / Slurm / ECR tests: [documentation/remaining-tests.md](documentation/remaining-tests.md)
 
 ## Poetry
 

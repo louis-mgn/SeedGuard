@@ -4,6 +4,8 @@ This document explains the Option 2 architecture end to end: what each piece
 does, how data flows, and how to run a smoke test. For the build order and
 cluster checklist, see [seedguard-option2-team-plan.md](./seedguard-option2-team-plan.md).
 For AI-Lab Singularity quirks, see [ailab-singularity.md](./ailab-singularity.md).
+Group checklist of what is still untested on Azure/Slurm/ECR:
+[remaining-tests.md](./remaining-tests.md).
 
 ---
 
@@ -271,15 +273,27 @@ loop continues so decide can still stop on other completed seeds.
 
 ---
 
-## 10. What is intentionally out of scope here
+## 10. Dashboard (Streamlit)
 
-- Rewriting the sync dashboard `POST /experiment/run` path
+```powershell
+$env:PYTHONPATH = "."
+# optional: $env:SEEDGUARD_API_URL = "http://127.0.0.1:8000"
+poetry run streamlit run dashboard/app.py
+```
+
+- **Runner → Queue for agent (Option 2):** `POST /experiments`, then polls status.
+  Keep `option2_agent` running or the experiment stays `queued`.
+- **Runner → Run now (legacy sync):** still calls `POST /experiment/run`.
+- **Results:** lists Option 2 experiments (and legacy sync ids), shows the seed matrix.
+
+## 11. What is intentionally out of scope here
+
 - Option 3 (decide living in the cloud and pushing only seed jobs)
 - Full ECR production training until dummy Slurm E2E is green (Step 5 in the team plan)
 
 ---
 
-## 11. File map (quick jump)
+## 12. File map (quick jump)
 
 ```
 agent/option2_agent.py          # lease loop + API client
