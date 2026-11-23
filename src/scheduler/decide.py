@@ -69,7 +69,7 @@ def decide(
             ``{"action": "run"|"stop", "seeds": [...], "info": {...}}``.
             When ``action == "run"``, ``seeds`` is the next batch to launch.
     """
-    seed_pool = list(spec.seeds.train)
+    seed_pool = list(spec.seeds.train) or list(range(len(spec.checkpoints)))
     attempted = sorted(finished_results.keys())
 
     # No adaptive rule: one shot with every seed not yet attempted.

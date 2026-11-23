@@ -80,7 +80,12 @@ def main(argv: list[str] | None = None) -> int:
         description="Run one SeedGuard job (one train seed, all infer seeds)."
     )
     parser.add_argument("spec_path", help="Path to the experiment YAML spec")
-    parser.add_argument("--train-seed", type=int, required=True)
+    parser.add_argument(
+        "--train-seed",
+        type=int,
+        required=True,
+        help="Train seed, or the index into spec.checkpoints in evaluate mode",
+    )
     parser.add_argument("--out", required=True, help="Where to write the result JSON")
     args = parser.parse_args(argv)
 
@@ -90,7 +95,12 @@ def main(argv: list[str] | None = None) -> int:
     adapter = load_adapter(spec.adapter)
     adapter.manifest.validate_spec(spec)
 
-    result = run_job(adapter, spec, args.train_seed)
+    unit = (
+        spec.checkpoints[args.train_seed]
+        if spec.mode == "evaluate"
+        else args.train_seed
+    )
+    result = run_job(adapter, spec, unit)
     out = Path(args.out)
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(result, indent=2), encoding="utf-8")
