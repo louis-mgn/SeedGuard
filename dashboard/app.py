@@ -1,5 +1,16 @@
+"""SeedGuard Streamlit dashboard (Option 2 queue + legacy sync)."""
+
+from __future__ import annotations
+
+import sys
 from pathlib import Path
-import streamlit as st
+
+# Repo root on sys.path so `dashboard.*` and `src.*` import cleanly.
+_ROOT = Path(__file__).resolve().parents[1]
+if str(_ROOT) not in sys.path:
+    sys.path.insert(0, str(_ROOT))
+
+import streamlit as st  # noqa: E402
 
 ASSETS = Path(__file__).parent / "assets"
 

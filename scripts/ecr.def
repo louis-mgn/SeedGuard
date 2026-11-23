@@ -1,0 +1,39 @@
+Bootstrap: docker
+From: python:3.10-slim
+
+# SeedGuard Mode A ECR image (Option 2 Step 5).
+# Python 3.10: new enough for pydantic 2.x annotations, and still has torch 2.4.1 wheels.
+# Build on a Linux host / login node (not Windows):
+#   singularity build ecr.sif scripts/ecr.def
+#
+# This image must be able to import the SeedGuard runner *and* run ECR's train_rec.py.
+# Bind-mount the SeedGuard checkout and ECR_SRC at runtime; do not bake data/checkpoints.
+
+%post
+    pip install --no-cache-dir --upgrade pip setuptools wheel
+
+    # CUDA 12.1 torch stack (L4-friendly). Adjust if the site uses a different toolkit.
+    pip install --no-cache-dir torch==2.4.1 \
+        --index-url https://download.pytorch.org/whl/cu121 \
+        --extra-index-url https://pypi.org/simple
+
+    pip install --no-cache-dir torch_scatter torch_sparse \
+        -f https://data.pyg.org/whl/torch-2.4.0+cu121.html
+
+    pip install --no-cache-dir \
+        "numpy<2" \
+        torch_geometric==2.5.3 \
+        transformers==4.15.0 \
+        accelerate==0.8.0 \
+        einops loguru wandb tqdm gdown \
+        "pydantic>=2.14,<3" \
+        pyyaml
+
+%environment
+    export WANDB_MODE=offline
+    export PYTHONUNBUFFERED=1
+    # Caller should also set PYTHONPATH to the SeedGuard checkout and ECR_LAUNCHER=local
+    export ECR_LAUNCHER=local
+
+%runscript
+    exec python -m runner.run "$@"
