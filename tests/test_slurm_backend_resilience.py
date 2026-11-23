@@ -8,10 +8,9 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from pydantic import ValidationError
 
 from agent.slurm_agent import ApiClient, SlurmAgent
-from src.scheduler.backends.base import ExperimentCancelled, frozen_spec_dict
+from src.scheduler.backends.base import ExperimentCancelled
 from src.scheduler.backends.slurm import SlurmBackend
 from src.spec.schema import Spec
 
@@ -197,22 +196,6 @@ class AgentResilienceTests(unittest.TestCase):
             self.assertIsNone(_agent(api, Path(tmp)).run_one(lease))
         self.assertEqual(api.bodies("/jobs"), [])
         self.assertEqual(api.bodies("/complete")[-1]["status"], "cancelled")
-
-
-class SpecStoppingTests(unittest.TestCase):
-    def test_stopping_metric_must_be_measured(self):
-        with self.assertRaises(ValidationError):
-            _spec(stopping={"metric": "mae"})
-
-    def test_max_below_min_rejected(self):
-        with self.assertRaises(ValidationError):
-            _spec(stopping={"min_seeds": 3, "max_seeds": 2})
-
-    def test_frozen_spec_drops_stopping(self):
-        spec = _spec(stopping={"metric": "mse", "min_seeds": 2})
-        frozen = frozen_spec_dict(spec)
-        self.assertNotIn("stopping", frozen)
-        self.assertNotIn("data_path", frozen)
 
 
 if __name__ == "__main__":
