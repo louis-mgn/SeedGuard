@@ -37,6 +37,7 @@ from pydantic import BaseModel, Field, ValidationError
 
 from src.db import connect
 from src.db import experiments
+from src.spec import checkpoints
 from src.spec.schema import Spec
 
 import importlib
@@ -135,6 +136,16 @@ def get_adapter(name: str) -> dict[str, Any]:
         return asdict(_load_manifest(name))
     except ValueError as error:
         raise HTTPException(status_code=404, detail=str(error)) from error
+
+
+@app.get("/adapters/{name}/checkpoints")
+def get_checkpoints(name: str) -> dict[str, Any]:
+    """Trained checkpoints an ``evaluate`` run can list, for this adapter."""
+    try:
+        _load_manifest(name)
+    except ValueError as error:
+        raise HTTPException(status_code=404, detail=str(error)) from error
+    return {"adapter": name, "checkpoints": checkpoints.available(name)}
 
 
 @app.get("/experiments/{experiment_id}/jobs")

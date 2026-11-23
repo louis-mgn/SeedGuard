@@ -216,6 +216,10 @@ class ECRAdapter(Adapter):
         ckpt_dir, ckpt_hash = _find_checkpoint(work / "save")
         return TrainResult(ckpt_dir, ckpt_hash, "redial", split_seed, spec)
 
+    def load(self, spec, checkpoint):
+        ckpt_dir, ckpt_hash = _find_checkpoint(ECR_RUNS / checkpoint / "save")
+        return TrainResult(ckpt_dir, ckpt_hash, "redial", spec.seeds.split, spec)
+
     def _evaluate(self, result, infer_seed, metrics):
         # Recover the private workdir: .../save/trainSTAMP/best -> parents[2] == work
         work = Path(result.checkpoint_path).resolve().parents[2]

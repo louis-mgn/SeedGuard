@@ -54,7 +54,7 @@ def run_local_experiment(
     Returns:
             A summary dict with ``jobs``, ``seeds_run``, ``stopped``, and ``stop_info``.
     """
-    seed_pool = list(spec.seeds.train)
+    seed_pool = list(spec.seeds.train) or list(spec.checkpoints)
     chosen_metric = metric or spec.metrics[0]
     jobs: dict[int, dict[str, Any]] = {}
     seeds_run: list[int] = []
