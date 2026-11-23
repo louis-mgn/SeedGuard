@@ -33,28 +33,17 @@ except RuntimeError as error:
     st.stop()
 
 experiment_rows = experiment.get("experiments") or []
-
-# Legacy sync ids (e.g. dummy-linear-…) if any still exist in the DB.
-legacy_ids: list[str] = []
-try:
-    legacy = get_json("/experiment")
-    legacy_ids = list(legacy.get("experiments") or [])
-except RuntimeError:
-    legacy_ids = []
-
-if not experiment_rows and not legacy_ids:
-    st.info("No results yet. Queue or run an experiment on the Runner page.")
+if not experiment_rows:
+    st.info("No results yet. Queue an experiment on the Runner page.")
     st.stop()
 
-# Build selectbox labels → (kind, experiment_id)
-labels: list[str] = []
-label_to_ref: dict[str, str] = {}
-experiment_id: str | None = None
-
-for row in experiment_rows:
-    exp_id = row["experiment_id"]
-    status = row.get("status", "?")
-    experiment_id = exp_id
+labels = [
+    f"{row['experiment_id'][:8]}  ·  {row.get('status', '?')}  ·  {str(row.get('created_at', ''))[:16]}"
+    for row in experiment_rows
+]
+experiment_id = experiment_rows[labels.index(st.selectbox("Experiment", labels))][
+    "experiment_id"
+]
 
 if st.button("Refresh"):
     st.rerun()
