@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from agent.option2_agent import ApiClient, Option2Agent
+from agent.slurm_agent import ApiClient, SlurmAgent
 from src.scheduler.backends.process import LocalProcessBackend
 from src.scheduler.experiment import run_experiment
 from src.spec.schema import Spec
@@ -58,7 +58,7 @@ class ExperimentLoopTests(unittest.TestCase):
             self.assertTrue(summary["stopped"])
 
 
-class Option2AgentTests(unittest.TestCase):
+class SlurmAgentTests(unittest.TestCase):
     def test_run_one_posts_jobs_decisions_complete(self):
         posts: list[tuple[str, dict]] = []
 
@@ -85,7 +85,7 @@ class Option2AgentTests(unittest.TestCase):
                 },
                 "resources": None,
             }
-            agent = Option2Agent(
+            agent = SlurmAgent(
                 FakeApi(),
                 agent_id="test",
                 adapters=["dummy"],

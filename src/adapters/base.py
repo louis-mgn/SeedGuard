@@ -30,6 +30,7 @@ class Manifest:
     # Default Slurm request per seed job, e.g. {"gpus": 1, "mem": "48G", "time": "08:00:00"}.
     # An experiment's own ``resources`` override these key by key.
     resources: dict = field(default_factory=dict)
+    stopping: dict = field(default_factory=dict)
 
     def validate_spec(self, spec: Spec) -> None:
         """Everything checkable WITHOUT the heavy library. Raises ValueError."""

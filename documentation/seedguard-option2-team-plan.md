@@ -1,7 +1,7 @@
 # SeedGuard — Option 2 Team Plan
 
-**Status:** Design agreed · execution not started on `main`  
-**Date:** 2026-11-17  
+**Status:** Design agreed · execution not started on `main`
+**Date:** 2026-11-17
 **How to use this file:** Sections 1–6 = shared understanding. **Section 7 = the build order** (follow that). Section 8 = parked work.
 
 ---
@@ -173,13 +173,13 @@ flowchart TD
 
 Suggested checks (login node):
 
-1. Outbound HTTPS to the Azure API (e.g. `curl` `/docs` → 200)  
-2. `sbatch` + `sacct` returns a real state after the job finishes  
-3. Shared filesystem: write a file on login, `srun cat` it on a node  
-4. Singularity starts on a GPU node (`srun … singularity exec … python --version`)  
+1. Outbound HTTPS to the Azure API (e.g. `curl` `/docs` → 200)
+2. `sbatch` + `sacct` returns a real state after the job finishes
+3. Shared filesystem: write a file on login, `srun cat` it on a node
+4. Singularity starts on a GPU node (`srun … singularity exec … python --version`)
 5. Admins allow a long-running process on the login node (tmux / nohup / systemd user)
 
-**If 1 or 5 fails:** Option 2 is blocked — fall back to Option 1 (dashboard + API + scheduler all on the login node).  
+**If 1 or 5 fails:** Option 2 is blocked — fall back to Option 1 (dashboard + API + scheduler all on the login node).
 **If 2–4 fail:** fix cluster assumptions before writing agent code.
 
 ---
@@ -188,10 +188,10 @@ Suggested checks (login node):
 
 **Proves:** Control plane works with **no Slurm and no GPU**.
 
-- Apply/extend DB schema (`scripts/build.sql` + experiment/lease/decision tables)  
-- Deploy API (Azure or local) with a long random agent token in env  
-- With `curl`: create an experiment → lease it → post a fake result → complete  
-- Confirm lease expiry / 204 when queue empty / auth rejection without token  
+- Apply/extend DB schema (`scripts/build.sql` + experiment/lease/decision tables)
+- Deploy API (Azure or local) with a long random agent token in env
+- With `curl`: create an experiment → lease it → post a fake result → complete
+- Confirm lease expiry / 204 when queue empty / auth rejection without token
 
 **Also land here (small, needed for later steps):** async `POST /experiments` (202), validate via `load_manifest` (not heavy `load_adapter`).
 
@@ -201,10 +201,10 @@ Suggested checks (login node):
 
 **Proves:** Stopping logic is correct in isolation.
 
-- Pure `decide(spec, stopping_rule, finished_results)` (wrap/replace today’s `next_batch` + `should_stop_sampling`)  
-- Count only **completed** seeds toward min/max  
-- Unit tests only — no cluster, no API  
-- Optional: add `stopping:` to YAML / `Spec` so the rule is part of the hashed config  
+- Pure `decide(spec, stopping_rule, finished_results)` (wrap/replace today’s `next_batch` + `should_stop_sampling`)
+- Count only **completed** seeds toward min/max
+- Unit tests only — no cluster, no API
+- Optional: add `stopping:` to YAML / `Spec` so the rule is part of the hashed config
 
 ---
 
@@ -214,7 +214,7 @@ Suggested checks (login node):
 
 Prerequisites in the repo:
 
-- Restore/add CLI: `python -m runner.run <spec> --train-seed N --out <path>`  
+- Restore/add CLI: `python -m runner.run <spec> --train-seed N --out <path>`
 - Image contains what the runner imports (compatible Python, pydantic, pyyaml, …)
 
 ```bash
@@ -232,10 +232,10 @@ If this fails, the failure names the missing piece (Python version, package, bin
 
 **Proves:** Full Option 2 path end-to-end **without ECR**.
 
-- Agent leases an **experiment** (not a raw ECR script job)  
-- Runs `run_experiment` + `SlurmBackend` (stopping via `decide`)  
-- Submits one job per seed → reads `seedN.json` → posts results/decisions → complete  
-- Watch: lease → submit → post → stop on the rule  
+- Agent leases an **experiment** (not a raw ECR script job)
+- Runs `run_experiment` + `SlurmBackend` (stopping via `decide`)
+- Submits one job per seed → reads `seedN.json` → posts results/decisions → complete
+- Watch: lease → submit → post → stop on the rule
 
 Also needed for this step: `SlurmBackend` (freeze spec, `sbatch` the runner command, poll `sacct`, retry once with `--exclude` if JSON missing), heartbeat/cancel, job names like `sg-<exp>-seedN` for resume.
 
@@ -245,10 +245,10 @@ Also needed for this step: `SlurmBackend` (freeze spec, `sbatch` the runner comm
 
 **Proves:** Real model works through the **same** pipeline.
 
-- Rebuild image (Python new enough for SeedGuard deps + ECR’s torch stack; include pydantic/pyyaml)  
-- Mode A adapter: plain subprocess inside the container (`ECR_LAUNCHER=local`), private workdir (port of `ecr_seed.sh`)  
-- Apply **Patch 7** (rank dump / metric source) so `_evaluate` has a real file to read  
-- Smoke with `max_train_steps: 20` so a seed takes **minutes**, not ~3h45  
+- Rebuild image (Python new enough for SeedGuard deps + ECR’s torch stack; include pydantic/pyyaml)
+- Mode A adapter: plain subprocess inside the container (`ECR_LAUNCHER=local`), private workdir (port of `ecr_seed.sh`)
+- Apply **Patch 7** (rank dump / metric source) so `_evaluate` has a real file to read
+- Smoke with `max_train_steps: 20` so a seed takes **minutes**, not ~3h45
 
 Do **not** start here. Everything above must already work with dummy.
 
@@ -269,11 +269,11 @@ Do **not** start here. Everything above must already work with dummy.
 
 ## 9. Parked (after the pipeline works)
 
-- Concurrent dump races (private workdir should fix)  
-- AUC definition vs paper / ECR batch-averaged AUC  
-- Provenance: split hash, `.sif` digest, stage-1 checkpoint hash  
-- `on_epoch` early stop  
-- Option 3 (scheduler inside API)  
+- Concurrent dump races (private workdir should fix)
+- AUC definition vs paper / ECR batch-averaged AUC
+- Provenance: split hash, `.sif` digest, stage-1 checkpoint hash
+- `on_epoch` early stop
+- Option 3 (scheduler inside API)
 
 ---
 

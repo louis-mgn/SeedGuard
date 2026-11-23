@@ -39,7 +39,7 @@ python -m agent.option2_agent \
   --once
 ```
 
-- [ ] Confirm experiment `completed`, jobs in DB, Slurm logs OK  
+- [ ] Confirm experiment `completed`, jobs in DB, Slurm logs OK
   (also exercises heartbeat, `scancel`/cancel, and job-name resume if you interrupt)
 
 ### 3. Step 5 — ECR

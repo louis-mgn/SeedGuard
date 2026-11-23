@@ -49,7 +49,7 @@ $env:PYTHONPATH = "."
 Get-Content .env | Where-Object { $_ -match '^SEEDGUARD_AGENT_TOKEN=' } | ForEach-Object {
   Set-Item Env:SEEDGUARD_AGENT_TOKEN ($_ -replace '^SEEDGUARD_AGENT_TOKEN=','')
 }
-poetry run python -m agent.option2_agent `
+poetry run python -m agent.slurm_agent `
   --api http://127.0.0.1:8000 `
   --token $env:SEEDGUARD_AGENT_TOKEN `
   --backend local `
@@ -93,7 +93,7 @@ Example lab agent command (after API is reachable from the cluster):
 ```bash
 export PYTHONPATH=.
 export SEEDGUARD_AGENT_TOKEN=...
-python -m agent.option2_agent \
+python -m agent.slurm_agent \
   --api https://<azure-or-public-api> \
   --token "$SEEDGUARD_AGENT_TOKEN" \
   --backend slurm \

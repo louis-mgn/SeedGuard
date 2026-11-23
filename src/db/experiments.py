@@ -40,7 +40,7 @@ def _utcnow() -> datetime:
 
 
 def create_experiment(
-    connection,
+    connection: Any,
     config: dict[str, Any],
     *,
     stopping: dict[str, Any] | None = None,
@@ -75,7 +75,31 @@ def create_experiment(
     }
 
 
-def get_experiment(connection, experiment_id: str) -> dict[str, Any] | None:
+def get_decisions(connection: Any, experiment_id: str) -> list[dict[str, Any]] | None:
+    with connection.cursor() as cursor:
+        _ = cursor.execute(
+            """
+            SELECT decision_id::text, payload, created_at
+                FROM experiment_decisions
+                WHERE experiment_id = %s::uuid
+                ORDER BY created_at
+            """,
+            (experiment_id,),
+        )
+        decisions = [
+            {
+                "decision_id": did,
+                "payload": payload,
+                "created_at": created.isoformat() if created else None,
+            }
+            for did, payload, created in cursor.fetchall()
+        ]
+    if not decisions:
+        return None
+    return decisions
+
+
+def get_experiment(connection: Any, experiment_id: str) -> dict[str, Any] | None:
     """Join experiment + spec; parse ``stop_reason`` JSON into ``stop_info`` when possible."""
     with connection.cursor() as cursor:
         cursor.execute(
@@ -134,7 +158,7 @@ def get_experiment(connection, experiment_id: str) -> dict[str, Any] | None:
     }
 
 
-def list_option2_experiments(connection) -> list[dict[str, Any]]:
+def list_experiments(connection: Any) -> list[dict[str, Any]]:
     """Newest-first id/status/created_at list (no job blobs)."""
     with connection.cursor() as cursor:
         cursor.execute(
@@ -155,7 +179,7 @@ def list_option2_experiments(connection) -> list[dict[str, Any]]:
 
 
 def lease_experiment(
-    connection,
+    connection: Any,
     *,
     agent_id: str,
     adapters: list[str] | None = None,
@@ -238,7 +262,7 @@ def lease_experiment(
 
 
 def heartbeat_experiment(
-    connection,
+    connection: Any,
     experiment_id: str,
     *,
     agent_id: str,
@@ -270,7 +294,7 @@ def heartbeat_experiment(
     }
 
 
-def request_cancel(connection, experiment_id: str) -> bool:
+def request_cancel(connection: Any, experiment_id: str) -> bool:
     """Queued → cancelled at once; running → flag the agent sees on heartbeat.
 
     Returns False if the experiment is already terminal (or unknown).
@@ -292,7 +316,7 @@ def request_cancel(connection, experiment_id: str) -> bool:
 
 
 def save_experiment_job(
-    connection,
+    connection: Any,
     experiment_id: str,
     *,
     train_seed: int,
@@ -331,7 +355,7 @@ def save_experiment_job(
     return {"stored": True, "job_id": job_id, "status": status}
 
 
-def list_experiment_jobs(connection, experiment_id: str) -> list[dict[str, Any]]:
+def list_experiment_jobs(connection: Any, experiment_id: str) -> list[dict[str, Any]]:
     with connection.cursor() as cursor:
         cursor.execute(
             """
@@ -354,7 +378,7 @@ def list_experiment_jobs(connection, experiment_id: str) -> list[dict[str, Any]]
         ]
 
 
-def latest_experiment_jobs(connection, experiment_id: str) -> list[dict[str, Any]]:
+def latest_experiment_jobs(connection: Any, experiment_id: str) -> list[dict[str, Any]]:
     """One row per train seed: its highest attempt."""
     latest: dict[int, dict[str, Any]] = {}
     for job in list_experiment_jobs(connection, experiment_id):
@@ -362,13 +386,15 @@ def latest_experiment_jobs(connection, experiment_id: str) -> list[dict[str, Any
     return [latest[seed] for seed in sorted(latest)]
 
 
-def seed_matrix_jobs(connection, experiment_id: str) -> list[dict[str, Any]] | None:
+def seed_matrix_jobs(
+    connection: Any, experiment_id: str
+) -> list[dict[str, Any]] | None:
     """Option 2 jobs in the legacy ``get_jobs`` row shape (for the dashboard matrix).
 
     Returns None if ``experiment_id`` is not an Option 2 experiment UUID.
     """
     try:
-        uuid.UUID(experiment_id)
+        _ = uuid.UUID(experiment_id)
     except ValueError:
         return None
     if get_experiment(connection, experiment_id) is None:
@@ -385,7 +411,7 @@ def seed_matrix_jobs(connection, experiment_id: str) -> list[dict[str, Any]] | N
 
 
 def save_decision(
-    connection, experiment_id: str, payload: dict[str, Any]
+    connection: Any, experiment_id: str, payload: dict[str, Any]
 ) -> dict[str, Any]:
     """Append one decide() payload (always inserts; never overwrites)."""
     with connection.cursor() as cursor:
@@ -405,7 +431,7 @@ def save_decision(
 
 
 def complete_experiment(
-    connection,
+    connection: Any,
     experiment_id: str,
     *,
     status: str,

@@ -10,7 +10,7 @@ from pathlib import Path
 
 from pydantic import ValidationError
 
-from agent.option2_agent import ApiClient, Option2Agent
+from agent.slurm_agent import ApiClient, SlurmAgent
 from src.scheduler.backends.base import ExperimentCancelled, frozen_spec_dict
 from src.scheduler.backends.slurm import SlurmBackend
 from src.spec.schema import Spec
@@ -143,8 +143,8 @@ class FakeApi(ApiClient):
         return [body for path, body in self.posts if path.endswith(suffix)]
 
 
-def _agent(api: FakeApi, workdir: Path) -> Option2Agent:
-    return Option2Agent(
+def _agent(api: FakeApi, workdir: Path) -> SlurmAgent:
+    return SlurmAgent(
         api,
         agent_id="test",
         adapters=["dummy"],

@@ -10,5 +10,5 @@ Do this **before** relying on the agent. Nothing in the repo can pass these for 
 | 4 | Singularity on a node | `srun --gres=gpu:1 singularity exec --nv <sif> python --version` | version prints |
 | 5 | Long-running login process | Ask AI-Lab: tmux/nohup/systemd user OK? | Yes |
 
-- If **1 or 5** fails → Option 2 blocked; use Option 1 (everything on login node).  
+- If **1 or 5** fails → Option 2 blocked; use Option 1 (everything on login node).
 - If **2–4** fail → fix cluster assumptions before writing more agent code.

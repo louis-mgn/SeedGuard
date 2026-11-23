@@ -23,4 +23,10 @@ MANIFEST = Manifest(
         "infer": [],
     },
     resources={"gpus": 1, "mem": "48G", "time": "08:00:00"},
+    stopping={
+        "min_seeds": 3,
+        "max_seeds": 5,
+        "batch_size": 3,
+        "stability_threshold": 0.05,
+    },
 )
