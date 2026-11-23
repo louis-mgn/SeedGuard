@@ -7,16 +7,14 @@ ARTIFACT_DIR = os.environ.get("SEEDGUARD_ARTIFACTS", tempfile.gettempdir())
 import hashlib
 import os
 import platform
-from pathlib import Path
 import numpy as np
 
 from src.adapters.base import Adapter, TrainResult
+from src.spec.checkpoints import ROOT as ARTIFACT_ROOT
 from .manifest import MANIFEST
 from . import data, seeds
 
-# a local one to get results for unit test
-ROOT_DIR = Path(__file__).resolve().parents[3]
-ARTIFACT_DIR = ROOT_DIR / "artifacts"
+ARTIFACT_DIR = ARTIFACT_ROOT / MANIFEST.name
 
 
 class DummyAdapter(Adapter):
@@ -56,6 +54,12 @@ class DummyAdapter(Adapter):
         return TrainResult(
             path, ckpt_hash, split_hash, split_seed, spec, curve, stopped
         )
+
+    def load(self, spec, checkpoint):
+        path = ARTIFACT_DIR / checkpoint
+        if not path.is_file():
+            raise FileNotFoundError(f"no checkpoint {checkpoint!r} in {ARTIFACT_DIR}")
+        return TrainResult(str(path), path.stem, "", spec.seeds.split, spec)
 
     def _evaluate(self, result, infer_seed, metrics):
         hp = result.spec.hyperparameters

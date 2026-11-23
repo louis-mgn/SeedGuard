@@ -1,7 +1,9 @@
 """Local scheduler backend.
 
-Moves the "loop over train seeds + save JSON" logic out of ``src/api/main.py``.
+Moves the "loop over train seeds" logic out of ``src/api/main.py``.
 Jobs still run through ``runner.run.run_job`` (one train seed, all infer seeds).
+It only runs the jobs and returns them: saving the results is up to the caller
+(the API saves them in the database).
 
 Case 1 (default):
 - If ``stopping`` is None, run every train seed listed in the spec (old behaviour).
@@ -11,8 +13,6 @@ Case 1 (default):
 
 from __future__ import annotations
 
-import json
-from pathlib import Path
 from statistics import mean
 from typing import Any
 
@@ -39,27 +39,22 @@ def score_job(job: dict[str, Any], metric: str) -> float | None:
 def run_local_experiment(
     adapter: Adapter,
     spec: Spec,
-    out_dir: str | Path,
     *,
     stopping: StoppingConfig | None = None,
     metric: str | None = None,
 ) -> dict[str, Any]:
-    """Run training jobs locally and write one JSON file per train seed.
+    """Run training jobs locally, one per train seed, and return their results.
 
     Args:
             adapter: Loaded SeedGuard adapter.
             spec: Validated experiment spec.
-            out_dir: Directory for ``seed<N>.json`` result files.
             stopping: Optional Case-1 adaptive rules. ``None`` = run all train seeds.
             metric: Metric used for adaptive stopping (defaults to ``spec.metrics[0]``).
 
     Returns:
             A summary dict with ``jobs``, ``seeds_run``, ``stopped``, and ``stop_info``.
     """
-    out_path = Path(out_dir)
-    out_path.mkdir(parents=True, exist_ok=True)
-
-    seed_pool = list(spec.seeds.train)
+    seed_pool = list(spec.seeds.train) or list(spec.checkpoints)
     chosen_metric = metric or spec.metrics[0]
     jobs: dict[int, dict[str, Any]] = {}
     seeds_run: list[int] = []
@@ -69,7 +64,6 @@ def run_local_experiment(
     if stopping is None:
         for train_seed in seed_pool:
             job = run_job(adapter, spec, train_seed)
-            _write_job(out_path, train_seed, job)
             jobs[train_seed] = job
             seeds_run.append(train_seed)
         return {
@@ -102,7 +96,6 @@ def run_local_experiment(
 
         for train_seed in batch:
             job = run_job(adapter, spec, train_seed)
-            _write_job(out_path, train_seed, job)
             jobs[train_seed] = job
             seeds_run.append(train_seed)
 
@@ -132,9 +125,3 @@ def run_local_experiment(
         "stop_info": stop_info,
         "decisions": decisions,
     }
-
-
-def _write_job(out_dir: Path, train_seed: int, job: dict[str, Any]) -> Path:
-    path = out_dir / f"seed{train_seed}.json"
-    path.write_text(json.dumps(job, indent=2))
-    return path

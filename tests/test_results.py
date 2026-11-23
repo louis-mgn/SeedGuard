@@ -1,7 +1,5 @@
 import json
-import tempfile
 import unittest
-from pathlib import Path
 from statistics import stdev
 
 from src.results import ExperimentResult
@@ -88,23 +86,58 @@ class ShapeTests(unittest.TestCase):
         self.assertEqual(again.as_dict(), payload)
 
 
-class LoadTests(unittest.TestCase):
-    def test_from_dir_reads_seed_files(self):
-        tmp = Path(tempfile.mkdtemp()) / "run1"
-        tmp.mkdir()
-        (tmp / "seed1.json").write_text(json.dumps(job(1, **{"1": {"mse": 0.1}})))
-        (tmp / "seedabc.npy.json").write_text(
-            json.dumps(
+class FromDetailTests(unittest.TestCase):
+    """The API wraps each runner record in ``result``; the envelope unwraps it."""
+
+    def detail(self, **extra):
+        return {
+            "experiment_id": "exp-1",
+            "status": "running",
+            "jobs": [
                 {
-                    "checkpoint": "abc.npy",
+                    "train_seed": 1,
                     "status": "completed",
-                    "metrics": {"1": {"mse": 0.2}},
-                }
-            )
-        )
-        result = ExperimentResult.from_dir(tmp)
-        self.assertEqual(result.id, "run1")
-        self.assertEqual(sorted(result.scores("mse")), ["1", "abc.npy"])
+                    "result": job(1, **{"1": {"mse": 0.1}}),
+                },
+                {
+                    "train_seed": None,
+                    "status": "completed",
+                    "result": {
+                        "checkpoint": "seed1_915283",
+                        "status": "completed",
+                        "metrics": {"8": {"mse": 0.2}},
+                    },
+                },
+            ],
+            **extra,
+        }
+
+    def test_unwraps_db_rows(self):
+        result = ExperimentResult.from_detail(self.detail())
+        self.assertEqual(result.id, "exp-1")
+        self.assertEqual(sorted(result.scores("mse")), ["1", "seed1_915283"])
+
+    def test_database_status_wins_over_the_derived_one(self):
+        result = ExperimentResult.from_detail(self.detail())
+        self.assertEqual(result.status, "running")
+        self.assertEqual(ExperimentResult("x", result.jobs).status, "completed")
+
+    def test_evaluate_jobs_do_not_collapse_into_one_row(self):
+        jobs = [
+            {
+                "train_seed": None,
+                "status": "completed",
+                "result": {
+                    "checkpoint": name,
+                    "status": "completed",
+                    "metrics": {"8": {"mse": value}},
+                },
+            }
+            for name, value in (("ckpt_a", 0.1), ("ckpt_b", 0.2), ("ckpt_c", 0.3))
+        ]
+        result = ExperimentResult.from_detail({"experiment_id": "e", "jobs": jobs})
+        self.assertEqual(len(result.matrix("mse")), 3)
+        self.assertIsNotNone(result.stability()["mse"]["std"])
 
 
 if __name__ == "__main__":

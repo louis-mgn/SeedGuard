@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-import json
-from pathlib import Path
 from statistics import mean
 from typing import Any
 
@@ -13,20 +11,41 @@ def job_id(job: dict) -> str:
 
 
 class ExperimentResult:
-    def __init__(self, id: str, jobs: list[dict], expected: int | None = None):
+    def __init__(
+        self,
+        id: str,
+        jobs: list[dict],
+        expected: int | None = None,
+        status: str | None = None,
+    ):
         self.id = id
         self.jobs = jobs
         self.expected = expected or len(jobs)
+        self.reported_status = status
 
     @classmethod
-    def from_dir(cls, path: str | Path, expected: int | None = None):
-        path = Path(path)
-        jobs = [json.loads(p.read_text()) for p in sorted(path.glob("seed*.json"))]
-        return cls(path.name, jobs, expected)
+    def from_detail(cls, payload: dict):
+        jobs = [
+            {**job["result"], "train_seed": job.get("train_seed")}
+            if isinstance(job.get("result"), dict)
+            else job
+            for job in payload.get("jobs") or []
+        ]
+        return cls(
+            payload.get("experiment_id") or payload.get("id", ""),
+            jobs,
+            payload.get("progress", {}).get("total"),
+            payload.get("status"),
+        )
 
     @classmethod
     def from_dict(cls, payload: dict):
-        return cls(payload["id"], payload["jobs"], payload["progress"]["total"])
+        return cls(
+            payload["id"],
+            payload["jobs"],
+            payload["progress"]["total"],
+            payload.get("status"),
+        )
 
     @property
     def done(self) -> list[dict]:
@@ -38,6 +57,8 @@ class ExperimentResult:
 
     @property
     def status(self) -> str:
+        if self.reported_status:
+            return self.reported_status
         if not self.jobs:
             return "not_started"
         if len(self.done) == self.expected:
