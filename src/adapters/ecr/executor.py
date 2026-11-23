@@ -1,72 +1,105 @@
+"""ECR adapter — Mode A (Option 2).
+
+Who calls this
+--------------
+``python -m runner.run`` already runs *inside* a Singularity container on a
+GPU node. This adapter therefore only starts ``train_rec.py`` as a normal
+subprocess (``ECR_LAUNCHER=local``). It must not call ``sbatch`` itself.
+
+Mode B (legacy)
+---------------
+The older design where the adapter submitted Slurm jobs lives in
+``executor_mode_b_legacy.py``. Set ``ECR_LAUNCHER=slurm`` only if you
+intentionally want that behaviour on a login node (not for Option 2).
+
+Private workdirs
+----------------
+Each train seed gets its own cwd under ``ECR_RUNS`` (see ``workdir.py``) so
+concurrent jobs do not race on shared ``save/redial_rec/``. Ranking dumps
+come from Patch 7 via ``ECR_RANK_DUMP`` / ``scoring.py``.
+"""
+
+from __future__ import annotations
+
 import glob
 import hashlib
-import json
 import os
-import shlex
 import subprocess
 from pathlib import Path
 
 from src.adapters.base import Adapter, TrainResult
-from src.metrics.auc import compute_auc
-from src.metrics.mrr import compute_mrr
-from src.metrics.ndcg import compute_ndcg
-from src.metrics.recall import compute_recall
-from .manifest import MANIFEST
+from src.adapters.ecr.manifest import MANIFEST
+from src.adapters.ecr.scoring import load_rank_rows, score_rows
+from src.adapters.ecr.workdir import ECR_RUNS, ECR_SRC, job_workdir, prepare_workdir
 
-ECR_SRC = Path(os.environ.get("ECR_SRC", Path.home() / "ecr/ECR/src_emo"))
 ECR_SIF = os.environ.get("ECR_SIF", str(Path.home() / "ecr/ecr.sif"))
-ECR_RUNS = Path(os.environ.get("ECR_RUNS", Path.home() / "ecr/seedguard_runs"))
-LAUNCHER = os.environ.get("ECR_LAUNCHER", "slurm")
-PUBLISHED = "published"
+# Mode A default for Option 2. Use ECR_LAUNCHER=slurm only for legacy Mode B.
+LAUNCHER = os.environ.get("ECR_LAUNCHER", "local")
+ECR_PYTHON = os.environ.get("ECR_PYTHON", "python")
 
-FLAGS = """
---dataset redial_gen --n_prefix_rec 10
---per_device_train_batch_size 16 --gradient_accumulation_steps 8
---per_device_eval_batch_size 32 --context_max_length 200 --prompt_max_length 200
---entity_max_length 32 --num_warmup_steps 530 --learning_rate 1e-4
---like_score 2.0 --dislike_score 1.0 --notsay_score 0.5
---weighted_loss --nei_mer --use_sentiment
-""".split()
+# Fixed ECR CLI flags shared by train and eval (dataset / batch / lengths).
+FLAGS = [
+    "--dataset",
+    "redial_gen",
+    "--n_prefix_rec",
+    "10",
+    "--per_device_train_batch_size",
+    "16",
+    "--gradient_accumulation_steps",
+    "8",
+    "--per_device_eval_batch_size",
+    "32",
+    "--context_max_length",
+    "200",
+    "--prompt_max_length",
+    "200",
+    "--entity_max_length",
+    "32",
+    "--num_warmup_steps",
+    "530",
+    "--learning_rate",
+    "1e-4",
+    "--like_score",
+    "2.0",
+    "--dislike_score",
+    "1.0",
+    "--notsay_score",
+    "0.5",
+    "--weighted_loss",
+    "--nei_mer",
+    "--use_sentiment",
+]
 
-METRICS = {
-    "recall": compute_recall,
-    "recall_true": compute_recall,
-    "ndcg": compute_ndcg,
-    "mrr": compute_mrr,
-}
 
+def run_ecr(
+    args: list[str], log: Path, *, cwd: Path, env_extra: dict | None = None
+) -> None:
+    """Run one ECR ``train_rec.py`` invocation.
 
-def flatten(opts):
-    return [str(x) for pair in opts.items() for x in pair]
-
-
-def workdir(run):
-    run.mkdir(parents=True, exist_ok=True)
-    for item in ECR_SRC.iterdir():
-        link = run / item.name
-        if item.name != "save" and not link.exists():
-            link.symlink_to(item)
-    (run / "save/redial_rec").mkdir(parents=True, exist_ok=True)
-    return run
-
-
-def run_ecr(args, run, log):
+    Mode A (default): plain subprocess in ``cwd`` (already inside the container).
+    Mode B (``ECR_LAUNCHER=slurm``): ``sbatch --wait`` wrapping singularity — legacy only.
+    """
     env = {
         **os.environ,
         "WANDB_MODE": "offline",
         "SINGULARITYENV_WANDB_MODE": "offline",
         "SINGULARITYENV_PYTHONNOUSERSITE": "1",
+        **(env_extra or {}),
     }
+    log = Path(log)
+    log.parent.mkdir(parents=True, exist_ok=True)
+
     if LAUNCHER == "slurm":
-        inner = shlex.join(
+        # Legacy Mode B — only works on a login node, not inside the container.
+        inner = " ".join(
             [
                 "singularity",
                 "exec",
                 "--nv",
                 "--pwd",
-                str(run),
+                str(cwd),
                 ECR_SIF,
-                "python",
+                ECR_PYTHON,
                 "train_rec.py",
                 *FLAGS,
                 *args,
@@ -85,115 +118,160 @@ def run_ecr(args, run, log):
             check=True,
             env=env,
         )
-    else:
-        with open(log, "w") as f:
+        return
+
+    try:
+        with open(log, "w", encoding="utf-8") as handle:
             subprocess.run(
-                [os.environ.get("ECR_PYTHON", "python"), "train_rec.py", *FLAGS, *args],
+                [ECR_PYTHON, "train_rec.py", *FLAGS, *args],
                 check=True,
                 env=env,
-                cwd=run,
-                stdout=f,
+                cwd=cwd,
+                stdout=handle,
                 stderr=subprocess.STDOUT,
             )
-
-
-def find_model(run):
-    for stage in ("best", "final"):
-        found = sorted(glob.glob(f"{run}/ckpt*/{stage}/model.pt"))
-        if found:
-            return Path(found[-1])
-    raise FileNotFoundError(f"no model.pt under {run}")
-
-
-def hashed(model, spec, split_seed):
-    digest = hashlib.sha256(model.read_bytes()).hexdigest()[:16]
-    return TrainResult(str(model.parent), digest, "redial", split_seed, spec)
-
-
-def spec_id(spec):
-    config = json.dumps(spec.model_dump(exclude={"seeds", "metrics"}), sort_keys=True)
-    return hashlib.sha256(config.encode()).hexdigest()[:8]
-
-
-def score(rows, names):
-    if not rows:
-        raise ValueError("empty rank dump")
-    out = {}
-    for name in names:
-        if name == "auc":
-            out[name] = compute_auc(
-                {i: r["score"] for i, r in enumerate(rows)},
-                [i for i, r in enumerate(rows) if r["sent"] == 1],
-                [i for i, r in enumerate(rows) if r["sent"] == 0],
+    except subprocess.CalledProcessError as error:
+        tail = ""
+        if log.is_file():
+            tail = "\n".join(
+                log.read_text(encoding="utf-8", errors="replace").splitlines()[-30:]
             )
-            continue
-        metric, k = name.split("@")
-        subset = (
-            [r for r in rows if r["sent"] == 1] if metric == "recall_true" else rows
+        raise RuntimeError(
+            f"ECR exited with {error.returncode}; log {log}:\n{tail}"
+        ) from error
+
+
+def _git(*args: str) -> str | None:
+    """Best-effort git probe of the ECR source tree (for fingerprints)."""
+    try:
+        proc = subprocess.run(
+            [
+                "git",
+                "-c",
+                f"safe.directory={ECR_SRC}",
+                "-C",
+                str(ECR_SRC),
+                *args,
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
         )
-        out[name] = sum(
-            METRICS[metric](r["ranks"], [r["label"]], int(k)) for r in subset
-        ) / len(subset)
-    return out
+    except OSError:
+        return None
+    return proc.stdout.strip() if proc.returncode == 0 else None
+
+
+def _find_checkpoint(output_root: Path) -> tuple[str, str]:
+    """Return ``(checkpoint_dir, short_hash_tag)`` for the newest best/final model."""
+    best = sorted(glob.glob(str(output_root / "train*" / "best" / "model.pt")))
+    final = sorted(glob.glob(str(output_root / "train*" / "final" / "model.pt")))
+    # Also accept older ckpt*/ layout from the legacy executor.
+    if not best and not final:
+        best = sorted(glob.glob(str(output_root / "ckpt*" / "best" / "model.pt")))
+        final = sorted(glob.glob(str(output_root / "ckpt*" / "final" / "model.pt")))
+    chosen = best or final
+    if not chosen:
+        raise FileNotFoundError(
+            f"No checkpoint under {output_root} (looked for train*/best|final and ckpt*/best|final)"
+        )
+    path = chosen[-1]
+    which = "best" if path in best else "final"
+    digest = hashlib.sha256(Path(path).read_bytes()).hexdigest()[:16]
+    # Use "_" not ":" — hashes appear in folder names on Windows too.
+    return os.path.dirname(path), f"{digest}_{which}"
 
 
 class ECRAdapter(Adapter):
+    """Train / evaluate one ECR seed using Mode A (in-container subprocess)."""
+
     manifest = MANIFEST
 
     def _train(self, lib_cfg, spec, train_seed, split_seed, on_epoch):
+        # on_epoch is unused: train_rec.py does not call into SeedGuard callbacks.
+        work = job_workdir(spec, train_seed)
+        prepare_workdir(work)
+        dump = work / "save" / "redial_rec" / "rank_dump.jsonl"
+        output_dir = work / "save" / "train"
         hp = spec.hyperparameters
-        run = workdir(ECR_RUNS / f"{spec_id(spec)}_seed{train_seed}")
-        args = flatten(
-            {
-                "--prompt_encoder": "data/saved/pre/",
-                "--output_dir": run / "ckpt",
-                "--seed": train_seed,
-                "--num_train_epochs": int(hp.get("num_train_epochs", 5)),
-            }
-        )
+        args = [
+            "--prompt_encoder",
+            "data/saved/pre/",
+            "--output_dir",
+            str(output_dir),
+            "--seed",
+            str(train_seed),
+            "--num_train_epochs",
+            str(int(hp.get("num_train_epochs", 5))),
+        ]
         if "max_train_steps" in hp:
             args += ["--max_train_steps", str(int(hp["max_train_steps"]))]
-        run_ecr(args, run, run / "train.log")
-        return hashed(find_model(run), spec, split_seed)
+
+        run_ecr(
+            args,
+            work / "train.log",
+            cwd=work,
+            env_extra={"ECR_RANK_DUMP": str(dump)},
+        )
+        ckpt_dir, ckpt_hash = _find_checkpoint(work / "save")
+        return TrainResult(ckpt_dir, ckpt_hash, "redial", split_seed, spec)
 
     def load(self, spec, checkpoint):
-        model = (
-            ECR_SRC / "data/saved/rec/model.pt"
-            if checkpoint == PUBLISHED
-            else find_model(ECR_RUNS / checkpoint)
-        )
-        if not model.is_file():
-            raise FileNotFoundError(f"no checkpoint {checkpoint!r} at {model}")
-        return hashed(model, spec, spec.seeds.split)
+        ckpt_dir, ckpt_hash = _find_checkpoint(ECR_RUNS / checkpoint / "save")
+        return TrainResult(ckpt_dir, ckpt_hash, "redial", spec.seeds.split, spec)
 
     def _evaluate(self, result, infer_seed, metrics):
-        mask = bool(result.spec.hyperparameters.get("context_mask"))
-        tag = f"{result.checkpoint_hash}_{infer_seed}{'_masked' if mask else ''}"
-        run = workdir(ECR_RUNS / f"eval_{tag}")
-        args = ["--test"] + flatten(
-            {
-                "--prompt_encoder": result.checkpoint_path,
-                "--output_dir": run / "tmp",
-                "--seed": infer_seed,
-            }
+        # Recover the private workdir: .../save/trainSTAMP/best -> parents[2] == work
+        work = Path(result.checkpoint_path).resolve().parents[2]
+        looks_private = (work / "save" / "redial_rec").is_dir() or (
+            work / "data"
+        ).exists()
+        if not looks_private:
+            # Fallback if layout differs: rebuild a workdir tagged by checkpoint hash.
+            safe_hash = str(result.checkpoint_hash).replace(":", "_")
+            work = ECR_RUNS / f"eval_{safe_hash}"
+            prepare_workdir(work)
+
+        dump = Path(
+            os.environ.get(
+                "ECR_RANK_DUMP", work / "save" / "redial_rec" / "rank_dump.jsonl"
+            )
         )
-        if mask:
+        if dump.exists():
+            dump.unlink()
+
+        args = [
+            "--test",
+            "--prompt_encoder",
+            result.checkpoint_path,
+            "--output_dir",
+            str(work / "save" / "eval_tmp"),
+            "--seed",
+            str(infer_seed),
+        ]
+        if result.spec.hyperparameters.get("context_mask"):
             args.append("--context_mask")
-        run_ecr(args, run, run / "eval.log")
-        with open(run / "save/redial_rec/rank_dump.jsonl") as f:
-            return score([json.loads(line) for line in f], metrics)
+
+        run_ecr(
+            args,
+            work / f"eval_{infer_seed}.log",
+            cwd=work,
+            env_extra={"ECR_RANK_DUMP": str(dump)},
+        )
+        rows = load_rank_rows(dump, phase=1)
+        return score_rows(rows, metrics)
 
     def fingerprint(self):
-        commit = subprocess.run(
-            ["git", "-C", str(ECR_SRC), "rev-parse", "HEAD"],
-            capture_output=True,
-            text=True,
-        ).stdout.strip()
+        """Provenance blob stored on every job result (commit, image, launcher)."""
+        status = _git("status", "--porcelain")
         return {
             "adapter": "ecr",
-            "ecr_commit": commit,
+            "ecr_commit": _git("rev-parse", "HEAD"),
+            "ecr_dirty": None if status is None else bool(status),
             "sif": ECR_SIF,
+            "sif_sha256": os.environ.get("ECR_SIF_SHA256"),
             "launcher": LAUNCHER,
+            "ecr_src": str(ECR_SRC),
         }
 
 

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import tempfile
 import unittest
+from contextlib import chdir
 from pathlib import Path
 from unittest.mock import patch
 
@@ -70,13 +71,13 @@ class LocalBackendTests(unittest.TestCase):
 
         spec = _spec()
         adapter = DummyAdapter()
-        with tempfile.TemporaryDirectory() as tmp:
-            summary = run_local_experiment(adapter, spec, tmp, stopping=None)
+        with tempfile.TemporaryDirectory() as tmp, chdir(tmp):
+            summary = run_local_experiment(adapter, spec, stopping=None)
             self.assertEqual(summary["seeds_run"], [1, 2, 3, 4, 8])
             self.assertEqual(summary["stop_info"]["reason"], "ran_all_listed_seeds")
             for seed in summary["seeds_run"]:
-                self.assertTrue((Path(tmp) / f"seed{seed}.json").is_file())
                 self.assertEqual(summary["jobs"][seed]["status"], "completed")
+            self.assertEqual(list(Path(tmp).iterdir()), [])
 
     def test_adaptive_stops_early_when_stable(self):
         """Mock run_job so we control scores without long training."""
@@ -98,14 +99,12 @@ class LocalBackendTests(unittest.TestCase):
             min_seeds=2, max_seeds=5, batch_size=2, stability_threshold=0.05
         )
         with patch("src.scheduler.backends.local.run_job", side_effect=fake_run_job):
-            with tempfile.TemporaryDirectory() as tmp:
-                summary = run_local_experiment(
-                    adapter=object(),  # unused by fake_run_job
-                    spec=spec,
-                    out_dir=tmp,
-                    stopping=cfg,
-                    metric="mse",
-                )
+            summary = run_local_experiment(
+                adapter=object(),  # unused by fake_run_job
+                spec=spec,
+                stopping=cfg,
+                metric="mse",
+            )
 
         self.assertEqual(summary["seeds_run"], [1, 2])
         self.assertEqual(summary["stop_info"]["reason"], "scores_stable")

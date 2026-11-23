@@ -9,7 +9,6 @@ from __future__ import annotations
 
 from typing import Literal, Optional
 
-import yaml
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 
@@ -37,7 +36,7 @@ class Spec(BaseModel):
     data_path: Optional[str] = None  # only for custom/private data
     mode: Literal["train", "evaluate"] = "train"
     checkpoints: list[str] = Field(default_factory=list)
-    hyperparameters: dict[str, bool | int | float | str] = Field(default_factory=dict)
+    hyperparameters: dict[str, float | int] = Field(default_factory=dict)
     seeds: Seeds
     metrics: list[str] = Field(min_length=1)
 
@@ -54,12 +53,3 @@ class Spec(BaseModel):
             if not self.seeds.train:
                 raise ValueError("mode 'train' needs at least one train seed")
         return self
-
-    @classmethod
-    def from_text(cls, text: str) -> "Spec":
-        return cls.model_validate(yaml.safe_load(text))
-
-    @classmethod
-    def from_yaml(cls, path: str) -> "Spec":
-        with open(path) as f:
-            return cls.from_text(f.read())
