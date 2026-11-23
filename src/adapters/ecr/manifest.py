@@ -1,5 +1,7 @@
 """ECR adapter registration: allowed backbones, metrics, and stochastic notes."""
 
+from __future__ import annotations
+
 from src.adapters.base import Manifest
 
 MANIFEST = Manifest(
