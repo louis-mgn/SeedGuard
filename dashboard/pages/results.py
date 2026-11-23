@@ -18,7 +18,7 @@ import requests
 import streamlit as st
 
 from dashboard.api import API_URL, get_json
-from src.stats.stability import summarize
+from src.results import ExperimentResult, job_id
 
 st.title("Results")
 st.caption(f"API: `{API_URL}`")
@@ -68,84 +68,42 @@ try:
 except RuntimeError as error:
     st.error(str(error))
     st.stop()
-status = detail.get("status")
-stop_info = detail.get("stop_info")
-# Each Option 2 job row wraps the runner JSON in ``result``.
-raw_jobs = detail.get("jobs") or []
-jobs = []
-for job in raw_jobs:
-    if isinstance(job.get("result"), dict):
-        merged = {
-            **job["result"],
-            "train_seed": job.get("train_seed", job["result"].get("train_seed")),
-            "status": job.get("status", job["result"].get("status")),
-        }
-        jobs.append(merged)
-    else:
-        jobs.append(job)
+result = ExperimentResult.from_detail(detail)
+progress = result.progress
 
 c1, c2 = st.columns(2)
-c1.metric("Status", status or "—")
-c2.metric("Jobs", len(jobs))
-if stop_info:
-    st.caption(f"stop_info: `{stop_info}`")
+c1.metric("Status", result.status or "unknown")
+c2.metric("Jobs", f"{progress['completed']}/{progress['total']}")
+if detail.get("stop_info"):
+    st.caption(f"stop_info: `{detail['stop_info']}`")
 
-if status in {"queued", "running"} and not jobs:
+if result.status in {"queued", "running"} and not result.jobs:
     st.info(
         "Waiting for the agent to lease this experiment and post seed results. "
         "Click Refresh after the agent runs."
     )
     st.stop()
 
-done = [
-    job
-    for job in jobs
-    if "metrics" in job and job.get("status", "completed") == "completed"
-]
-failed = [job.get("train_seed") for job in jobs if job.get("status") == "failed"]
+if result.failed:
+    st.warning(f"These jobs failed: {[job_id(job) for job in result.failed]}")
 
-if failed:
-    st.warning(f"These training seeds failed: {failed}")
-
-if not done:
+if not result.metrics:
     st.info("No completed jobs with metrics yet.")
     st.stop()
 
-metric_names = sorted(
-    {
-        name
-        for job in done
-        for values in job.get("metrics", {}).values()
-        for name in values
-    }
-)
-if not metric_names:
-    st.info("No metric values found in completed jobs.")
-    st.stop()
-
-metric = st.selectbox("Metric", metric_names)
+metric = st.selectbox("Metric", result.metrics)
 
 st.subheader("Seed matrix")
-matrix = pd.DataFrame.from_dict(
-    {
-        job["train_seed"]: {
-            seed: values.get(metric) for seed, values in job["metrics"].items()
-        }
-        for job in done
-    },
-    orient="index",
-)
-matrix.index.name = "train seed"
+matrix = pd.DataFrame.from_dict(result.matrix(metric), orient="index")
+matrix.index.name = "checkpoint" if detail.get("mode") == "evaluate" else "train seed"
 st.dataframe(matrix)
 
-summary_values = [
-    value for value in matrix.to_numpy().ravel().tolist() if pd.notna(value)
-]
-if len(summary_values) >= 2:
-    summary = summarize(summary_values)
-    st.subheader("Stability")
-    mean, std, spread, stable = st.columns(4)
-    mean.metric("Mean", f"{summary['mean']:.4f}")
-    std.metric("Std", f"{summary['std']:.4f}")
-    spread.metric("Spread", f"{summary['spread']:.4f}")
-    stable.metric("Stable", "yes" if summary["stable"] else "no")
+st.subheader("Stability")
+summary = result.stability()[metric]
+cells = st.columns(4)
+for cell, label, key in zip(
+    cells, ("Mean", "Std", "Spread"), ("mean", "std", "spread")
+):
+    value = summary.get(key)
+    cell.metric(label, "n/a" if value is None else f"{value:.4f}")
+cells[3].metric("Stable", {True: "yes", False: "no"}.get(summary["stable"], "n/a"))

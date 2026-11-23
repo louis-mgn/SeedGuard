@@ -37,6 +37,7 @@ from pydantic import BaseModel, Field, ValidationError
 
 from src.db import connect
 from src.db import experiments
+from src.results import ExperimentResult
 from src.spec import checkpoints
 from src.spec.schema import Spec
 
@@ -282,7 +283,8 @@ def get_experiment(experiment_id: str) -> dict[str, Any]:
             raise HTTPException(status_code=404, detail="Experiment not found.")
         decisions = experiments.get_decisions(connection, experiment_id)
         jobs = experiments.list_experiment_jobs(connection, experiment_id)
-    return {**detail, "decisions": decisions, "jobs": jobs}
+    summary = ExperimentResult.from_detail({**detail, "jobs": jobs}).as_dict()
+    return {**detail, **summary, "decisions": decisions, "jobs": jobs}
 
 
 @app.post("/experiments/{experiment_id}/cancel")
