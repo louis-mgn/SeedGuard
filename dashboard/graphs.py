@@ -142,24 +142,10 @@ def _paired_horizontal_bars(
     )
 
 
-def _scales_differ_wildly(a: list[float], b: list[float], ratio: float = 5.0) -> bool:
-    """True when the larger series dwarfs the smaller (mean vs tiny spread)."""
-    max_a = max(a) if a else 0.0
-    max_b = max(b) if b else 0.0
-    larger = max(max_a, max_b)
-    smaller = min(max_a, max_b)
-    if larger <= 0:
-        return False
-    if smaller <= 0:
-        return True
-    return (larger / smaller) >= ratio
-
-
 def plot_lead_vs_spread(payload: dict[str, Any]):
-    """Paired horizontal bars: claimed lead (or mean) vs seed spread.
+    """One combined paired dark chart: lead (or mean) + seed spread.
 
-    Dark charcoal case-study styling. When the primary series is ``mean`` and
-    scales differ wildly from spread, uses a dual panel so both stay readable.
+    Always a single axes with grouped horizontal bars — never a dual panel.
     """
     labels = list(payload.get("labels") or [])
     series = list(payload.get("series") or [])
@@ -178,56 +164,6 @@ def plot_lead_vs_spread(payload: dict[str, Any]):
     spread.setdefault("color", ORANGE)
 
     title = payload.get("title") or "Seed noise next to the gain"
-    primary_values = _series_values(primary, len(labels))
-    spread_values = _series_values(spread, len(labels))
-    use_dual = primary.get("key") == "mean" and _scales_differ_wildly(
-        primary_values, spread_values
-    )
-
-    if use_dual:
-        fig, (ax_mean, ax_spread) = plt.subplots(
-            1,
-            2,
-            figsize=(11, max(3.2, 0.58 * len(labels) + 1.8)),
-            sharey=True,
-            facecolor=CHARCOAL,
-        )
-        y = np.arange(len(labels))
-        for ax, values, color, panel_title in (
-            (
-                ax_mean,
-                primary_values,
-                primary.get("color") or TEAL,
-                primary.get("label") or "Mean",
-            ),
-            (
-                ax_spread,
-                spread_values,
-                spread.get("color") or ORANGE,
-                spread.get("label") or "Spread",
-            ),
-        ):
-            bars = ax.barh(
-                y,
-                values,
-                height=0.5,
-                color=color,
-                edgecolor=color,
-                linewidth=0,
-            )
-            ax.set_yticks(y)
-            ax.set_yticklabels(labels, fontsize=11, color=INK)
-            ax.invert_yaxis()
-            _style_dark_axes(ax)
-            ax.set_title(panel_title, fontsize=11, color=INK, pad=8)
-            ax.set_xticks([])
-            _annotate_bars(ax, bars, values)
-            xmax = max(values) if values else 0.0
-            ax.set_xlim(0, xmax * 1.22 if xmax > 0 else 1.0)
-        fig.suptitle(title, fontsize=13, color=INK, y=1.02)
-        fig.tight_layout()
-        return fig
-
     fig, ax = plt.subplots(
         figsize=(9.5, max(3.6, 0.72 * len(labels) + 1.6)),
         facecolor=CHARCOAL,
@@ -249,15 +185,14 @@ def show_lead_vs_spread(payload: dict[str, Any]) -> None:
     primary_key = series[0].get("key") if series else None
     if primary_key != "lead":
         st.info(
-            "Paste baseline leads (JSON) above to get the case-study paired chart "
-            "(claimed lead vs seed spread on one scale). Without leads, mean and "
-            "spread use separate panels when their scales differ."
+            "Paste baseline leads (JSON) above for the case-study comparison "
+            "(claimed lead vs seed spread). Without leads, the paired chart "
+            "shows mean vs seed spread on the same dark chart."
         )
     figure = plot_lead_vs_spread(payload)
     st.pyplot(figure, clear_figure=True)
     st.caption(
-        "Teal = claimed lead (ECR over UniCRS / baseline). Orange = seed spread "
-        "(best − worst). Same scale when both are deltas, as in the ECR reseeding "
-        "case study."
+        "Teal = claimed lead (ECR over UniCRS / baseline) or mean. Orange = "
+        "seed spread (best − worst). One combined paired chart."
     )
     plt.close(figure)

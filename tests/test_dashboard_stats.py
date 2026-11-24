@@ -124,18 +124,14 @@ class BundleAndGraphTests(unittest.TestCase):
         self.assertEqual(len(figure.axes), 1)
         self.assertEqual(len(figure.axes[0].containers), 2)
 
-        # Similar-scale mean/spread stay on one paired axis.
-        similar = plot_lead_vs_spread(lead_vs_spread(result))
-        self.assertEqual(len(similar.axes), 1)
-
-        # Large mean vs tiny spread → dual panel so both stay readable.
+        # Mean/spread (no leads) still use one combined paired chart.
         skewed = ExperimentResult(
             "exp-2",
             [job(1, **{"1": {"auc": 0.90}}), job(2, **{"1": {"auc": 0.91}})],
         )
-        dual = plot_lead_vs_spread(lead_vs_spread(skewed))
-        self.assertEqual(len(dual.axes), 2)
-        self.assertAlmostEqual(dual.axes[0].containers[0].datavalues[0], 0.905)
+        paired = plot_lead_vs_spread(lead_vs_spread(skewed))
+        self.assertEqual(len(paired.axes), 1)
+        self.assertEqual(len(paired.axes[0].containers), 2)
 
 
 if __name__ == "__main__":
