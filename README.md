@@ -60,11 +60,11 @@ poetry run python -m agent.slurm_agent `
 **3. Dashboard**:
 
 ```powershell
-$env:PYTHONPATH = "."
-poetry run python -m streamlit run dashboard/app.py
+poetry run python scripts/run_dashboard.py
 ```
 
-API docs: http://127.0.0.1:8000/docs · Dashboard: http://localhost:8501
+Sets `PYTHONPATH` / cwd to the repo root and starts Streamlit on port 8501.
+API docs: http://127.0.0.1:8000/docs · Dashboard: http://127.0.0.1:8501
 
 ### How to run a dummy experiment (dashboard)
 
