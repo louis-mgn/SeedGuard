@@ -14,25 +14,20 @@ posted results — click Refresh after the agent runs.
 from __future__ import annotations
 
 import pandas as pd
-import requests
 import streamlit as st
 
-from dashboard.api import API_URL, get_json
+from dashboard import api
 from src.results import ExperimentResult, job_id
 
 st.title("Results")
-st.caption(f"API: `{API_URL}`")
+st.caption(f"API: `{api.API_URL}`")
 
 try:
-    experiment = get_json("/experiments")
-except requests.ConnectionError:
-    st.error("The API is not running.")
-    st.stop()
+    experiment_rows = api.list_experiments()
 except RuntimeError as error:
     st.error(str(error))
     st.stop()
 
-experiment_rows = experiment.get("experiments") or []
 if not experiment_rows:
     st.info("No results yet. Queue an experiment on the Runner page.")
     st.stop()
@@ -53,7 +48,7 @@ status = None
 stop_info = None
 
 try:
-    detail = get_json(f"/experiments/{experiment_id}")
+    detail = api.get_experiment(experiment_id)
 except RuntimeError as error:
     st.error(str(error))
     st.stop()
