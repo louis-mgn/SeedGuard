@@ -1,26 +1,30 @@
-"""Results page: seed matrix and stability for a finished (or in-progress) run.
-
-Data sources
-------------
-* **Option 2 queue** — ``GET /experiments`` then ``GET /experiments/{uuid}``
-  (Azure ``experiments`` / ``experiment_jobs`` tables).
-* **Legacy sync** — ``GET /experiment`` id list + ``GET /experiments/{id}/jobs``
-  (older ``job_results`` rows).
-
-If status is ``queued`` / ``running`` with no jobs yet, the agent has not
-posted results — click Refresh after the agent runs.
-"""
-
-from __future__ import annotations
-
 import pandas as pd
 import streamlit as st
 
 from dashboard import api
 from src.results import ExperimentResult, job_id
 
-st.title("Results")
+# Developer mode is kept in the session, so it stays on across reruns until toggled off
+is_developer = st.session_state.get("is_developer", False)
 
+# Toolbar
+with st.container(
+    horizontal=True, horizontal_alignment="distribute", vertical_alignment="center"
+):
+    st.title("Results", width="content")
+    with st.container(horizontal=True, width="content"):
+        if st.button(
+            "",
+            icon=":material/terminal:",
+            help="Developer info",
+            type="primary" if is_developer else "secondary",
+        ):
+            st.session_state["is_developer"] = not is_developer
+            st.rerun()
+        if st.button("", icon=":material/refresh:"):
+            st.rerun()
+
+# Get the results
 try:
     experiment_rows = api.list_experiments()
 except RuntimeError as error:
@@ -31,6 +35,7 @@ if not experiment_rows:
     st.info("No results yet. Queue an experiment on the Runner page.")
     st.stop()
 
+# Results selector
 labels = [
     f"{row['experiment_id'][:8]}  ·  {row.get('status', '?')}  ·  {str(row.get('created_at', ''))[:16]}"
     for row in experiment_rows
@@ -38,10 +43,6 @@ labels = [
 experiment_id = experiment_rows[labels.index(st.selectbox("Experiment", labels))][
     "experiment_id"
 ]
-
-if st.button("Refresh"):
-    st.rerun()
-
 jobs: list[dict] = []
 status = None
 stop_info = None
@@ -57,7 +58,8 @@ progress = result.progress
 c1, c2 = st.columns(2)
 c1.metric("Status", result.status or "unknown")
 c2.metric("Jobs", f"{progress['completed']}/{progress['total']}")
-if detail.get("stop_info"):
+
+if is_developer and detail.get("stop_info"):
     st.caption(f"stop_info: `{detail['stop_info']}`")
 
 if result.status in {"queued", "running"} and not result.jobs:
