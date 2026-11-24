@@ -95,8 +95,10 @@ cells[3].metric("Stable", {True: "yes", False: "no"}.get(summary["stable"], "n/a
 st.divider()
 st.header("Case study charts")
 st.caption(
-    "Optional JSON map of metric → claimed lead over a baseline "
-    '(e.g. `{"Recall@50": 0.014}`). Leave empty to plot mean vs spread.'
+    "For the paired “seed noise next to the gain” chart, paste metric → "
+    "claimed lead over a baseline (same scale as seed spread), e.g. "
+    '`{"mse": 0.05, "r2": 0.02}`. Leave empty to show mean and spread '
+    "(dual panel when scales differ)."
 )
 leads_text = st.text_area("Baseline leads (JSON object)", value="")
 leads: dict[str, float] | None = None

@@ -89,7 +89,7 @@ class LeadVsSpreadTests(unittest.TestCase):
         self.assertEqual(payload["series"][0]["values"], [0.014])
         self.assertAlmostEqual(payload["series"][1]["values"][0], 0.08)
         self.assertIn("claimed lead", payload["title"].lower())
-        self.assertIn("whiskers", payload["title"].lower())
+        self.assertIn("seed noise", payload["title"].lower())
 
 
 class BundleAndGraphTests(unittest.TestCase):
@@ -120,17 +120,22 @@ class BundleAndGraphTests(unittest.TestCase):
         chart = lead_vs_spread(result, leads={"mse": 0.05})
         figure = plot_lead_vs_spread(chart)
         self.assertIsNotNone(figure)
-        kinds = {type(container).__name__ for container in figure.axes[0].containers}
-        self.assertEqual(kinds, {"BarContainer", "ErrorbarContainer"})
+        # Case-study paired bars: lead + spread on one axis.
+        self.assertEqual(len(figure.axes), 1)
+        self.assertEqual(len(figure.axes[0].containers), 2)
 
-        mean_chart = lead_vs_spread(result)
-        mean_figure = plot_lead_vs_spread(mean_chart)
-        bars = next(
-            container
-            for container in mean_figure.axes[0].containers
-            if type(container).__name__ == "BarContainer"
+        # Similar-scale mean/spread stay on one paired axis.
+        similar = plot_lead_vs_spread(lead_vs_spread(result))
+        self.assertEqual(len(similar.axes), 1)
+
+        # Large mean vs tiny spread → dual panel so both stay readable.
+        skewed = ExperimentResult(
+            "exp-2",
+            [job(1, **{"1": {"auc": 0.90}}), job(2, **{"1": {"auc": 0.91}})],
         )
-        self.assertAlmostEqual(bars.datavalues[0], 0.2)
+        dual = plot_lead_vs_spread(lead_vs_spread(skewed))
+        self.assertEqual(len(dual.axes), 2)
+        self.assertAlmostEqual(dual.axes[0].containers[0].datavalues[0], 0.905)
 
 
 if __name__ == "__main__":
