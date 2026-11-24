@@ -1,0 +1,12 @@
+adapter: dummy
+backbone: linear
+dataset: synthetic
+hyperparameters:
+  learning_rate: 0.05
+  epochs: 20
+  infer_samples: 20
+  infer_noise: 0.1
+seeds:
+  train: [1, 2, 3]
+  infer: [1, 2, 3]
+metrics: [mse, r2]
