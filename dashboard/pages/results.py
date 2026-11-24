@@ -13,6 +13,7 @@ with st.container(
 ):
     st.title("Results", width="content")
     with st.container(horizontal=True, width="content"):
+        cancel_button_slot = st.empty()
         if st.button(
             "",
             icon=":material/terminal:",
@@ -67,27 +68,13 @@ color = {
     "cancelled": "orange",
 }
 
-# Badges (info about the experiment run) + conditional cancel button
-with st.container(
-    horizontal=True, horizontal_alignment="distribute", vertical_alignment="center"
-):
-    with st.container(horizontal=True, width="content"):
-        st.badge(status.capitalize(), color=color.get(status, "gray"))
-        st.badge(
-            f"{progress['completed']} of {progress['total']} jobs done",
-            color=color.get(status, "gray"),
-        )
-
-    if status in ("queued", "running"):
-        if st.button(
-            "Cancel experiment", key="cancel", icon=":material/cancel:", type="primary"
-        ):
-            try:
-                api.cancel_experiment(experiment_id)
-            except RuntimeError as error:
-                st.toast(str(error))
-            else:
-                st.rerun()
+# Badges (info about the experiment run)
+with st.container(horizontal=True):
+    st.badge(status.capitalize(), color=color.get(status, "gray"))
+    st.badge(
+        f"{progress['completed']} of {progress['total']} jobs done",
+        color=color.get(status, "gray"),
+    )
 
 if is_developer and detail.get("stop_info"):
     st.caption(f"stop_info: `{detail['stop_info']}`")
@@ -97,6 +84,22 @@ if not result.metrics:
         st.info("No seed results yet. Refresh once the agent has posted some.")
     st.stop()
 
+# Cancel button in the toolbar, only while the experiment can still be cancelled
+if status in ("queued", "running"):
+    with cancel_button_slot:
+        if st.button(
+            "Cancel",
+            key="cancel",
+            icon=":material/cancel:",
+            type="primary",
+            help="Cancel experiment",
+        ):
+            try:
+                api.cancel_experiment(experiment_id)
+            except RuntimeError as error:
+                st.toast(str(error))
+            else:
+                st.rerun()
 
 # Seed matrix
 st.subheader("Seed matrix")
