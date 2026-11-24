@@ -67,19 +67,34 @@ color = {
     "cancelled": "orange",
 }
 
-with st.container(horizontal=True):
-    st.badge(status.capitalize(), color=color.get(status, "gray"))
-    st.badge(
-        f"{progress['completed']} of {progress['total']} jobs done",
-        color=color.get(status, "gray"),
-    )
+# Badges (info about the experiment run) + conditional cancel button
+with st.container(
+    horizontal=True, horizontal_alignment="distribute", vertical_alignment="center"
+):
+    with st.container(horizontal=True, width="content"):
+        st.badge(status.capitalize(), color=color.get(status, "gray"))
+        st.badge(
+            f"{progress['completed']} of {progress['total']} jobs done",
+            color=color.get(status, "gray"),
+        )
 
+    if status in ("queued", "running"):
+        if st.button(
+            "Cancel experiment", key="cancel", icon=":material/cancel:", type="primary"
+        ):
+            try:
+                api.cancel_experiment(experiment_id)
+            except RuntimeError as error:
+                st.toast(str(error))
+            else:
+                st.rerun()
 
 if is_developer and detail.get("stop_info"):
     st.caption(f"stop_info: `{detail['stop_info']}`")
 
-if not result.metrics and status in ("queued", "running"):
-    st.info("No seed results yet. Refresh once the agent has posted some.")
+if not result.metrics:
+    if status in ("queued", "running"):
+        st.info("No seed results yet. Refresh once the agent has posted some.")
     st.stop()
 
 
@@ -93,9 +108,8 @@ st.dataframe(matrix)
 
 # Stability metrics
 st.subheader("Stability")
-summary = result.stability()[metric]
 
-# Stability is only judged with 2 or more seeds, otherwise "stable" is None
+summary = result.stability()[metric]
 if summary["stable"] is None:
     stable = "—"
 elif summary["stable"]:
