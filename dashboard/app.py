@@ -1,7 +1,4 @@
-"""SeedGuard Streamlit dashboard (Option 2 queue + legacy sync)."""
-
 from __future__ import annotations
-
 import sys
 from pathlib import Path
 

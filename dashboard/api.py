@@ -1,61 +1,33 @@
-"""Shared HTTP helpers for the Streamlit dashboard.
-
-Every page talks to the SeedGuard API through these helpers so we only
-configure the base URL once (``SEEDGUARD_API_URL``, default localhost:8000).
-"""
-
-from __future__ import annotations
-
 import os
-from typing import Any
-
 import requests
 
-# Where the FastAPI process is listening. Override for a remote/Azure API.
-API_URL = os.environ.get("SEEDGUARD_API_URL", "http://127.0.0.1:8000").rstrip("/")
+
+def queue_experiment(config: str) -> str:
+    response = send_request("POST", "/experiments", body={"config": config})
+    return response["experiment_id"]
 
 
-def error_detail(response: requests.Response) -> str:
-    """Best-effort human message from a failed API response."""
-    content_type = response.headers.get("content-type", "")
-    if "json" in content_type:
-        payload = response.json()
-        detail = payload.get("detail", payload)
-        return detail if isinstance(detail, str) else str(detail)
-    return response.text or f"HTTP {response.status_code}"
+def list_experiments() -> list[dict]:
+    response = send_request("GET", "/experiments")
+    return response["experiments"]
 
 
-def get_json(path: str, *, timeout: float = 10) -> Any:
-    """GET ``API_URL + path`` and return parsed JSON, or raise RuntimeError."""
-    response = requests.get(f"{API_URL}{path}", timeout=timeout)
+def get_experiment(experiment_id: str) -> dict:
+    return send_request("GET", "/experiments/" + experiment_id)
+
+
+API_URL = os.environ.get("SEEDGUARD_API_URL", "http://127.0.0.1:8000")
+
+
+def send_request(method: str, path: str, body: dict | None = None) -> dict:
+    try:
+        response = requests.request(method, API_URL + path, json=body, timeout=60)
+    except requests.ConnectionError:
+        raise RuntimeError("The API call failed")
+
     if not response.ok:
-        raise RuntimeError(error_detail(response))
+        if "json" in response.headers.get("content-type", ""):
+            raise RuntimeError(response.json().get("detail"))
+        raise RuntimeError(response.text)
+
     return response.json()
-
-
-def post_json(
-    path: str,
-    body: dict[str, Any],
-    *,
-    timeout: float | None = 60,
-    expected: int | None = None,
-) -> tuple[requests.Response, Any]:
-    """POST JSON to the API.
-
-    ``expected`` — if set (e.g. 202 for Option 2 create), treat any other
-    status as an error even when the body looks fine.
-    """
-    response = requests.post(
-        f"{API_URL}{path}",
-        json=body,
-        timeout=timeout,
-    )
-    if expected is not None and response.status_code != expected:
-        raise RuntimeError(error_detail(response))
-    if expected is None and not response.ok:
-        raise RuntimeError(error_detail(response))
-    if not response.content:
-        return response, None
-    content_type = response.headers.get("content-type", "")
-    payload = response.json() if "json" in content_type else None
-    return response, payload
