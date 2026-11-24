@@ -12,6 +12,9 @@ Public (no agent token)
   GET    /experiments              — list recent experiments
   GET    /experiments/{id}         — status, jobs, decisions
   POST   /experiments/{id}/cancel  — set cancel_requested for the agent
+  POST   /experiments/{id}/stats                 — case table + lead/spread + stability
+  POST   /experiments/{id}/stats/case-table      — seed score table for the dashboard
+  POST   /experiments/{id}/stats/lead-vs-spread  — paired bar-chart series
 
 Agent-only (Bearer ``SEEDGUARD_AGENT_TOKEN``)
   POST /agent/experiments/lease
@@ -40,6 +43,7 @@ from src.db import experiments
 from src.results import ExperimentResult
 from src.spec import checkpoints
 from src.spec.schema import Spec
+from src.stats.dashboard import case_table, dashboard_stats, lead_vs_spread
 
 import importlib
 from dataclasses import asdict
@@ -98,6 +102,17 @@ class DecisionBody(BaseModel):
 class CompleteBody(BaseModel):
     status: str = Field(pattern="^(completed|failed|cancelled)$")
     stop_info: dict[str, Any] | None = None
+
+
+class ExperimentStatsBody(BaseModel):
+    """Optional paper/baseline leads and metric filter for dashboard charts.
+
+    ``leads`` maps metric name → claimed gain over a baseline (e.g. ECR
+    lead over UniCRS). When omitted, the bar chart uses mean vs spread.
+    """
+
+    leads: dict[str, float] | None = None
+    metrics: list[str] | None = None
 
 
 ADAPTERS_DIR = Path(__file__).resolve().parents[1] / "adapters"
@@ -301,6 +316,43 @@ def cancel_experiment(experiment_id: str) -> dict[str, Any]:
             )
         connection.commit()
     return {"experiment_id": experiment_id, "cancel_requested": True}
+
+
+def _experiment_result(experiment_id: str) -> ExperimentResult:
+    """Load jobs from the DB and wrap them as ``ExperimentResult``."""
+    with connect() as connection:
+        detail = experiments.get_experiment(connection, experiment_id)
+        if detail is None:
+            raise HTTPException(status_code=404, detail="Experiment not found.")
+        jobs = experiments.list_experiment_jobs(connection, experiment_id)
+    return ExperimentResult.from_detail({**detail, "jobs": jobs})
+
+
+@app.post("/experiments/{experiment_id}/stats/case-table")
+def post_case_table(
+    experiment_id: str, body: ExperimentStatsBody = ExperimentStatsBody()
+) -> dict[str, Any]:
+    """Seed score table ready for the dashboard case-study view."""
+    result = _experiment_result(experiment_id)
+    return case_table(result, leads=body.leads, metrics=body.metrics)
+
+
+@app.post("/experiments/{experiment_id}/stats/lead-vs-spread")
+def post_lead_vs_spread(
+    experiment_id: str, body: ExperimentStatsBody = ExperimentStatsBody()
+) -> dict[str, Any]:
+    """Paired bar-chart series: claimed lead (or mean) vs seed spread."""
+    result = _experiment_result(experiment_id)
+    return lead_vs_spread(result, leads=body.leads, metrics=body.metrics)
+
+
+@app.post("/experiments/{experiment_id}/stats")
+def post_dashboard_stats(
+    experiment_id: str, body: ExperimentStatsBody = ExperimentStatsBody()
+) -> dict[str, Any]:
+    """Bundle case-table + lead-vs-spread + stability for one experiment."""
+    result = _experiment_result(experiment_id)
+    return dashboard_stats(result, leads=body.leads, metrics=body.metrics)
 
 
 @app.post("/agent/experiments/lease", response_model=None)

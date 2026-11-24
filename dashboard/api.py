@@ -18,6 +18,52 @@ def get_experiment(experiment_id: str) -> dict:
     return send_request("GET", "/experiments/" + experiment_id)
 
 
+def experiment_stats(
+    experiment_id: str,
+    *,
+    leads: dict[str, float] | None = None,
+    metrics: list[str] | None = None,
+) -> dict:
+    body: dict = {}
+    if leads is not None:
+        body["leads"] = leads
+    if metrics is not None:
+        body["metrics"] = metrics
+    return send_request("POST", f"/experiments/{experiment_id}/stats", body=body)
+
+
+def case_table_stats(
+    experiment_id: str,
+    *,
+    leads: dict[str, float] | None = None,
+    metrics: list[str] | None = None,
+) -> dict:
+    body: dict = {}
+    if leads is not None:
+        body["leads"] = leads
+    if metrics is not None:
+        body["metrics"] = metrics
+    return send_request(
+        "POST", f"/experiments/{experiment_id}/stats/case-table", body=body
+    )
+
+
+def lead_vs_spread_stats(
+    experiment_id: str,
+    *,
+    leads: dict[str, float] | None = None,
+    metrics: list[str] | None = None,
+) -> dict:
+    body: dict = {}
+    if leads is not None:
+        body["leads"] = leads
+    if metrics is not None:
+        body["metrics"] = metrics
+    return send_request(
+        "POST", f"/experiments/{experiment_id}/stats/lead-vs-spread", body=body
+    )
+
+
 def send_request(method: str, path: str, body: dict | None = None) -> dict:
     try:
         response = requests.request(method, API_URL + path, json=body, timeout=60)

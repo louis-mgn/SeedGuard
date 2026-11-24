@@ -1,4 +1,4 @@
-"""Results page: seed matrix and stability for a finished (or in-progress) run.
+"""Results page: seed matrix, stability, and dashboard stats charts.
 
 Data sources
 ------------
@@ -6,6 +6,8 @@ Data sources
   (Azure ``experiments`` / ``experiment_jobs`` tables).
 * **Legacy sync** — ``GET /experiment`` id list + ``GET /experiments/{id}/jobs``
   (older ``job_results`` rows).
+* **Stats charts** — ``POST /experiments/{uuid}/stats`` (case table + lead vs
+  spread). Structures come from ``src.stats.dashboard``; this page only renders.
 
 If status is ``queued`` / ``running`` with no jobs yet, the agent has not
 posted results — click Refresh after the agent runs.
@@ -13,10 +15,13 @@ posted results — click Refresh after the agent runs.
 
 from __future__ import annotations
 
+import json
+
 import pandas as pd
 import streamlit as st
 
 from dashboard import api
+from dashboard import graphs
 from src.results import ExperimentResult, job_id
 
 st.title("Results")
@@ -41,10 +46,6 @@ experiment_id = experiment_rows[labels.index(st.selectbox("Experiment", labels))
 
 if st.button("Refresh"):
     st.rerun()
-
-jobs: list[dict] = []
-status = None
-stop_info = None
 
 try:
     detail = api.get_experiment(experiment_id)
@@ -90,3 +91,30 @@ for cell, label, key in zip(
     value = summary.get(key)
     cell.metric(label, "n/a" if value is None else f"{value:.4f}")
 cells[3].metric("Stable", {True: "yes", False: "no"}.get(summary["stable"], "n/a"))
+
+st.divider()
+st.header("Case study charts")
+st.caption(
+    "Optional JSON map of metric → claimed lead over a baseline "
+    '(e.g. `{"Recall@50": 0.014}`). Leave empty to plot mean vs spread.'
+)
+leads_text = st.text_area("Baseline leads (JSON object)", value="")
+leads: dict[str, float] | None = None
+if leads_text.strip():
+    try:
+        parsed = json.loads(leads_text)
+        if not isinstance(parsed, dict):
+            raise ValueError("leads must be a JSON object")
+        leads = {str(key): float(value) for key, value in parsed.items()}
+    except (TypeError, ValueError, json.JSONDecodeError) as error:
+        st.error(f"Invalid leads JSON: {error}")
+        st.stop()
+
+try:
+    stats = api.experiment_stats(experiment_id, leads=leads)
+except RuntimeError as error:
+    st.error(str(error))
+    st.stop()
+
+graphs.show_case_table(stats["case_table"])
+graphs.show_lead_vs_spread(stats["lead_vs_spread"])
