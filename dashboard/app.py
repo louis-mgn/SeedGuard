@@ -8,6 +8,7 @@ if str(_ROOT) not in sys.path:
     sys.path.insert(0, str(_ROOT))
 
 import streamlit as st  # noqa: E402
+from dashboard import api  # noqa: E402
 
 ASSETS = Path(__file__).parent / "assets"
 
@@ -18,4 +19,6 @@ pages = [
     st.Page("pages/runner.py", title="Runner"),
     st.Page("pages/results.py", title="Results"),
 ]
-st.navigation(pages).run()
+page = st.navigation(pages)
+st.sidebar.caption(f"API: `{api.API_URL}`")
+page.run()

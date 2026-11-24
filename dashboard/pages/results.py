@@ -20,7 +20,6 @@ from dashboard import api
 from src.results import ExperimentResult, job_id
 
 st.title("Results")
-st.caption(f"API: `{api.API_URL}`")
 
 try:
     experiment_rows = api.list_experiments()
