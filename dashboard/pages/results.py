@@ -22,6 +22,7 @@ import streamlit as st
 
 from dashboard import api
 from dashboard import graphs
+from dashboard.export import build_case_study_pdf
 from src.results import ExperimentResult, job_id
 
 st.title("Results")
@@ -120,3 +121,26 @@ except RuntimeError as error:
 
 graphs.show_case_table(stats["case_table"])
 graphs.show_lead_vs_spread(stats["lead_vs_spread"])
+
+st.divider()
+st.subheader("Export")
+st.caption(
+    "Download a PDF of the case-study table and lead-vs-spread chart "
+    "(plus the seed matrix / stability for the metric selected above)."
+)
+pdf_bytes = build_case_study_pdf(
+    experiment_id=experiment_id,
+    status=result.status,
+    case_table=stats["case_table"],
+    lead_vs_spread=stats["lead_vs_spread"],
+    seed_matrix=matrix,
+    stability=summary,
+    metric=metric,
+)
+st.download_button(
+    "Export PDF",
+    data=pdf_bytes,
+    file_name=f"seedguard-case-study-{experiment_id[:8]}.pdf",
+    mime="application/pdf",
+    type="primary",
+)
