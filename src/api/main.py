@@ -283,7 +283,12 @@ def get_experiment(experiment_id: str) -> dict[str, Any]:
             raise HTTPException(status_code=404, detail="Experiment not found.")
         decisions = experiments.get_decisions(connection, experiment_id)
         jobs = experiments.list_experiment_jobs(connection, experiment_id)
-    summary = ExperimentResult.from_detail({**detail, "jobs": jobs}).as_dict()
+
+    seeds = detail["spec"]["seeds"].get("train") or detail["spec"]["checkpoints"]
+    total = min((detail["stopping"] or {}).get("max_seeds") or len(seeds), len(seeds))
+    summary = ExperimentResult.from_detail(
+        {**detail, "jobs": jobs, "progress": {"total": total}}
+    ).as_dict()
     return {**detail, **summary, "decisions": decisions, "jobs": jobs}
 
 
