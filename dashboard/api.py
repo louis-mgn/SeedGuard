@@ -1,6 +1,8 @@
 import os
 import requests
 
+API_URL = os.environ.get("SEEDGUARD_API_URL", "http://127.0.0.1:8000")
+
 
 def queue_experiment(config: str) -> str:
     response = send_request("POST", "/experiments", body={"config": config})
@@ -14,9 +16,6 @@ def list_experiments() -> list[dict]:
 
 def get_experiment(experiment_id: str) -> dict:
     return send_request("GET", "/experiments/" + experiment_id)
-
-
-API_URL = os.environ.get("SEEDGUARD_API_URL", "http://127.0.0.1:8000")
 
 
 def send_request(method: str, path: str, body: dict | None = None) -> dict:
