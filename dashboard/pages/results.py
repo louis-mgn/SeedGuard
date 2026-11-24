@@ -13,16 +13,15 @@ with st.container(
 ):
     st.title("Results", width="content")
     with st.container(horizontal=True, width="content"):
-        cancel_button_slot = st.empty()
+        cancel_button_slot = st.container()
         if st.button(
-            "",
+            "Developer info",
             icon=":material/terminal:",
-            help="Developer info",
             type="primary" if is_developer else "secondary",
         ):
             st.session_state["is_developer"] = not is_developer
             st.rerun()
-        if st.button("", icon=":material/refresh:"):
+        if st.button("", icon=":material/refresh:", help="Refresh"):
             st.rerun()
 
 # Get the results
@@ -79,20 +78,11 @@ with st.container(horizontal=True):
 if is_developer and detail.get("stop_info"):
     st.caption(f"stop_info: `{detail['stop_info']}`")
 
-if not result.metrics:
-    if status in ("queued", "running"):
-        st.info("No seed results yet. Refresh once the agent has posted some.")
-    st.stop()
-
-# Cancel button in the toolbar, only while the experiment can still be cancelled
+# Cancel button in the toolbar, only while the experiment can still be cancelled.
 if status in ("queued", "running"):
     with cancel_button_slot:
         if st.button(
-            "Cancel",
-            key="cancel",
-            icon=":material/cancel:",
-            type="primary",
-            help="Cancel experiment",
+            "Cancel experiment", key="cancel", icon=":material/cancel:", type="primary"
         ):
             try:
                 api.cancel_experiment(experiment_id)
@@ -101,8 +91,15 @@ if status in ("queued", "running"):
             else:
                 st.rerun()
 
+
 # Seed matrix
 st.subheader("Seed matrix")
+
+if not result.metrics:
+    if status in ("queued", "running"):
+        st.info("No seed results yet. Refresh once the agent has posted some.")
+    st.stop()
+
 metric = st.selectbox("Metric", result.metrics)  # Metric selector
 matrix = pd.DataFrame.from_dict(result.matrix(metric), orient="index")
 matrix.index.name = "checkpoint" if detail.get("mode") == "evaluate" else "train seed"
