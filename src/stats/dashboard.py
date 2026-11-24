@@ -158,13 +158,15 @@ def lead_vs_spread(
 
     use_leads = any(value is not None for value in lead_values)
     primary_name = "lead" if use_leads else "mean"
-    primary_label = "Claimed lead over baseline" if use_leads else "Mean across seeds"
+    primary_label = (
+        "ECR's lead over UniCRS (paper)" if use_leads else "Mean across seeds"
+    )
     primary_values = lead_values if use_leads else mean_values
 
     return {
         "experiment_id": result.id,
         "title": (
-            "Seed noise next to the claimed lead"
+            "Seed noise next to the gain ECR claims"
             if use_leads
             else "Mean score and seed spread"
         ),
@@ -176,13 +178,13 @@ def lead_vs_spread(
                 "key": primary_name,
                 "label": primary_label,
                 "values": primary_values,
-                "color": "#4db6ac",
+                "color": "#3dbeb3",
             },
             {
                 "key": "spread",
                 "label": f"Spread from the seed alone ({n_seeds} seeds)",
                 "values": spread_values,
-                "color": "#ffb74d",
+                "color": "#f0a04b",
             },
         ],
     }

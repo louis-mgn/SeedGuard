@@ -13,6 +13,14 @@ import numpy as np
 import pandas as pd
 import streamlit as st
 
+# ECR case-study palette (dark charcoal board).
+CHARCOAL = "#1a2224"
+PANEL = "#1e292a"
+TEAL = "#3dbeb3"
+ORANGE = "#f0a04b"
+INK = "#e8eef0"
+MUTED = "#9aa7ab"
+
 
 def case_table_dataframe(payload: dict[str, Any]) -> pd.DataFrame:
     """Build a display DataFrame from a ``case_table`` stats payload."""
@@ -48,7 +56,17 @@ def _series_values(series: dict[str, Any], n: int) -> list[float]:
     return values
 
 
-def _annotate_bars(ax, bars, values: list[float]) -> None:
+def _style_dark_axes(ax) -> None:
+    ax.set_facecolor(PANEL)
+    ax.tick_params(colors=INK, labelsize=10)
+    ax.xaxis.label.set_color(MUTED)
+    ax.yaxis.label.set_color(INK)
+    for spine in ax.spines.values():
+        spine.set_visible(False)
+    ax.grid(False)
+
+
+def _annotate_bars(ax, bars, values: list[float], *, color: str = INK) -> None:
     xmax = max(values) if values else 0.0
     pad = max(xmax * 0.02, 1e-4)
     for bar, value in zip(bars, values):
@@ -59,7 +77,7 @@ def _annotate_bars(ax, bars, values: list[float]) -> None:
             va="center",
             ha="left",
             fontsize=9,
-            color="#222222",
+            color=color,
         )
 
 
@@ -68,49 +86,59 @@ def _paired_horizontal_bars(
     labels: list[str],
     left: dict[str, Any],
     right: dict[str, Any],
-    *,
-    title: str,
-    xlabel: str,
 ) -> None:
-    """Case-study style: two comparable bars per metric on one axis."""
+    """Dark case-study style: two flat grouped bars per metric, legend on top."""
     n = len(labels)
     left_values = _series_values(left, n)
     right_values = _series_values(right, n)
     y = np.arange(n)
-    height = 0.36
+    height = 0.32
 
+    left_color = left.get("color") or TEAL
+    right_color = right.get("color") or ORANGE
+    # After invert_yaxis, smaller offset sits above: teal lead on top, orange below.
     bars_left = ax.barh(
-        y + height / 2,
+        y - height / 2,
         left_values,
         height=height,
-        color=left.get("color") or "#4db6ac",
+        color=left_color,
+        edgecolor=left_color,
+        linewidth=0,
         label=left.get("label") or left.get("key"),
+        zorder=2,
     )
     bars_right = ax.barh(
-        y - height / 2,
+        y + height / 2,
         right_values,
         height=height,
-        color=right.get("color") or "#ffb74d",
+        color=right_color,
+        edgecolor=right_color,
+        linewidth=0,
         label=right.get("label") or right.get("key"),
+        zorder=2,
     )
+
     ax.set_yticks(y)
-    ax.set_yticklabels(labels, fontsize=10)
+    ax.set_yticklabels(labels, fontsize=11, color=INK)
     ax.invert_yaxis()
-    ax.set_xlabel(xlabel)
-    ax.set_title(title, fontsize=12, pad=10)
-    ax.axvline(0, color="#888888", linewidth=0.8)
+    _style_dark_axes(ax)
     _annotate_bars(ax, bars_left, left_values)
     _annotate_bars(ax, bars_right, right_values)
 
-    # Room for end labels + legend below (no overlap with bars).
     xmax = max([*left_values, *right_values, 0.0])
-    ax.set_xlim(0, xmax * 1.28 if xmax > 0 else 1.0)
+    ax.set_xlim(0, xmax * 1.22 if xmax > 0 else 1.0)
+    ax.set_xticks([])
     ax.legend(
-        loc="upper center",
-        bbox_to_anchor=(0.5, -0.18),
+        loc="upper left",
+        bbox_to_anchor=(0.0, 1.14),
         ncol=2,
         frameon=False,
         fontsize=9,
+        labelcolor=INK,
+        handlelength=1.0,
+        handleheight=0.9,
+        borderaxespad=0.0,
+        columnspacing=1.4,
     )
 
 
@@ -130,20 +158,25 @@ def _scales_differ_wildly(a: list[float], b: list[float], ratio: float = 5.0) ->
 def plot_lead_vs_spread(payload: dict[str, Any]):
     """Paired horizontal bars: claimed lead (or mean) vs seed spread.
 
-    Matches the ECR case-study chart when the primary series is ``lead``.
-    If the primary is ``mean`` and scales differ wildly from spread, uses a
-    dual panel so both quantities stay readable.
+    Dark charcoal case-study styling. When the primary series is ``mean`` and
+    scales differ wildly from spread, uses a dual panel so both stay readable.
     """
     labels = list(payload.get("labels") or [])
     series = list(payload.get("series") or [])
     if not labels or len(series) < 2:
-        fig, ax = plt.subplots(figsize=(8, 2))
+        fig, ax = plt.subplots(figsize=(8, 2), facecolor=CHARCOAL)
+        ax.set_facecolor(PANEL)
         ax.set_axis_off()
-        ax.text(0.5, 0.5, "No chart data", ha="center", va="center")
+        ax.text(0.5, 0.5, "No chart data", ha="center", va="center", color=INK)
         return fig
 
-    primary = series[0]
-    spread = next((item for item in series if item.get("key") == "spread"), series[1])
+    primary = dict(series[0])
+    spread = dict(
+        next((item for item in series if item.get("key") == "spread"), series[1])
+    )
+    primary.setdefault("color", TEAL)
+    spread.setdefault("color", ORANGE)
+
     title = payload.get("title") or "Seed noise next to the gain"
     primary_values = _series_values(primary, len(labels))
     spread_values = _series_values(spread, len(labels))
@@ -155,64 +188,54 @@ def plot_lead_vs_spread(payload: dict[str, Any]):
         fig, (ax_mean, ax_spread) = plt.subplots(
             1,
             2,
-            figsize=(11, max(3.0, 0.55 * len(labels) + 1.6)),
+            figsize=(11, max(3.2, 0.58 * len(labels) + 1.8)),
             sharey=True,
+            facecolor=CHARCOAL,
         )
         y = np.arange(len(labels))
-        bars_mean = ax_mean.barh(
-            y,
-            primary_values,
-            height=0.55,
-            color=primary.get("color") or "#4db6ac",
-            label=primary.get("label") or "Mean",
-        )
-        bars_spread = ax_spread.barh(
-            y,
-            spread_values,
-            height=0.55,
-            color=spread.get("color") or "#ffb74d",
-            label=spread.get("label") or "Spread",
-        )
-        for ax, bars, values, panel_title, xlabel in (
+        for ax, values, color, panel_title in (
             (
                 ax_mean,
-                bars_mean,
                 primary_values,
+                primary.get("color") or TEAL,
                 primary.get("label") or "Mean",
-                "Mean",
             ),
             (
                 ax_spread,
-                bars_spread,
                 spread_values,
+                spread.get("color") or ORANGE,
                 spread.get("label") or "Spread",
-                "Spread",
             ),
         ):
+            bars = ax.barh(
+                y,
+                values,
+                height=0.5,
+                color=color,
+                edgecolor=color,
+                linewidth=0,
+            )
             ax.set_yticks(y)
-            ax.set_yticklabels(labels, fontsize=10)
+            ax.set_yticklabels(labels, fontsize=11, color=INK)
             ax.invert_yaxis()
-            ax.set_title(panel_title, fontsize=11)
-            ax.set_xlabel(xlabel)
-            ax.axvline(0, color="#888888", linewidth=0.8)
+            _style_dark_axes(ax)
+            ax.set_title(panel_title, fontsize=11, color=INK, pad=8)
+            ax.set_xticks([])
             _annotate_bars(ax, bars, values)
             xmax = max(values) if values else 0.0
-            ax.set_xlim(0, xmax * 1.28 if xmax > 0 else 1.0)
-        fig.suptitle(title, fontsize=12, y=1.02)
+            ax.set_xlim(0, xmax * 1.22 if xmax > 0 else 1.0)
+        fig.suptitle(title, fontsize=13, color=INK, y=1.02)
         fig.tight_layout()
         return fig
 
-    fig, ax = plt.subplots(figsize=(9.5, max(3.2, 0.62 * len(labels) + 1.8)))
-    _paired_horizontal_bars(
-        ax,
-        labels,
-        primary,
-        spread,
-        title=title,
-        xlabel="Score delta",
+    fig, ax = plt.subplots(
+        figsize=(9.5, max(3.6, 0.72 * len(labels) + 1.6)),
+        facecolor=CHARCOAL,
     )
+    _paired_horizontal_bars(ax, labels, primary, spread)
+    ax.set_title(title, fontsize=13, color=INK, pad=28, loc="left")
     fig.tight_layout()
-    fig.subplots_adjust(bottom=0.22)
+    fig.subplots_adjust(top=0.82)
     return fig
 
 
@@ -233,8 +256,8 @@ def show_lead_vs_spread(payload: dict[str, Any]) -> None:
     figure = plot_lead_vs_spread(payload)
     st.pyplot(figure, clear_figure=True)
     st.caption(
-        "Teal = claimed lead (or mean). Orange = seed spread (best − worst). "
-        "When both are deltas of similar size they share one axis, as in the "
-        "ECR reseeding case study."
+        "Teal = claimed lead (ECR over UniCRS / baseline). Orange = seed spread "
+        "(best − worst). Same scale when both are deltas, as in the ECR reseeding "
+        "case study."
     )
     plt.close(figure)

@@ -88,8 +88,8 @@ class LeadVsSpreadTests(unittest.TestCase):
         self.assertEqual(payload["series"][0]["key"], "lead")
         self.assertEqual(payload["series"][0]["values"], [0.014])
         self.assertAlmostEqual(payload["series"][1]["values"][0], 0.08)
-        self.assertIn("claimed lead", payload["title"].lower())
         self.assertIn("seed noise", payload["title"].lower())
+        self.assertIn("ecr", payload["series"][0]["label"].lower())
 
 
 class BundleAndGraphTests(unittest.TestCase):

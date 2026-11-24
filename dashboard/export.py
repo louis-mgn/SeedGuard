@@ -77,7 +77,11 @@ def _chart_image(payload: dict[str, Any], *, max_width: float) -> Image:
     figure = plot_lead_vs_spread(payload)
     buffer = io.BytesIO()
     figure.savefig(
-        buffer, format="png", dpi=140, bbox_inches="tight", facecolor="white"
+        buffer,
+        format="png",
+        dpi=140,
+        bbox_inches="tight",
+        facecolor=figure.get_facecolor(),
     )
     plt.close(figure)
     buffer.seek(0)
