@@ -89,6 +89,7 @@ class LeadVsSpreadTests(unittest.TestCase):
         self.assertEqual(payload["series"][0]["values"], [0.014])
         self.assertAlmostEqual(payload["series"][1]["values"][0], 0.08)
         self.assertIn("claimed lead", payload["title"].lower())
+        self.assertIn("whiskers", payload["title"].lower())
 
 
 class BundleAndGraphTests(unittest.TestCase):
@@ -119,8 +120,17 @@ class BundleAndGraphTests(unittest.TestCase):
         chart = lead_vs_spread(result, leads={"mse": 0.05})
         figure = plot_lead_vs_spread(chart)
         self.assertIsNotNone(figure)
-        # Two bar containers (lead + spread).
-        self.assertEqual(len(figure.axes[0].containers), 2)
+        kinds = {type(container).__name__ for container in figure.axes[0].containers}
+        self.assertEqual(kinds, {"BarContainer", "ErrorbarContainer"})
+
+        mean_chart = lead_vs_spread(result)
+        mean_figure = plot_lead_vs_spread(mean_chart)
+        bars = next(
+            container
+            for container in mean_figure.axes[0].containers
+            if type(container).__name__ == "BarContainer"
+        )
+        self.assertAlmostEqual(bars.datavalues[0], 0.2)
 
 
 if __name__ == "__main__":

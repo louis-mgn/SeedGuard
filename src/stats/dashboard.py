@@ -164,9 +164,9 @@ def lead_vs_spread(
     return {
         "experiment_id": result.id,
         "title": (
-            "Seed noise next to claimed lead"
+            "Claimed lead with seed-spread whiskers"
             if use_leads
-            else "Seed spread next to mean score"
+            else "Mean score with seed-spread whiskers"
         ),
         "n_seeds": n_seeds,
         "metrics": chosen,
