@@ -43,7 +43,7 @@ class SlurmBackend:
         self,
         *,
         workdir: str | Path,
-        project_dir: str | Path,
+        project_dir: str | Path | None = None,
         sif: str,
         sbatch_args: list[str] | None = None,
         binds: list[str] | None = None,
@@ -55,9 +55,7 @@ class SlurmBackend:
         should_stop: ShouldStop | None = None,
     ):
         self.workdir = Path(workdir)  # shared FS for scripts, logs, seedN.json
-        self.project_dir = Path(
-            project_dir
-        )  # SeedGuard checkout visible on compute nodes
+        self.project_dir = Path(project_dir) if project_dir else None
         self.sif = sif  # singularity image that contains the runner + adapter deps
         self.sbatch_args = list(
             sbatch_args or ["--gres=gpu:1", "--mem=8G", "--time=01:00:00"]
@@ -98,12 +96,13 @@ class SlurmBackend:
             f"export {key}={shlex.quote(value)}" for key, value in self.env.items()
         )
         binds = " ".join(f"--bind {shlex.quote(b)}" for b in self.binds)
+        cwd = shlex.quote(str(self.project_dir or run_dir))
         script = f"""#!/bin/bash
 #SBATCH --job-name={self.job_name(seed)}
 #SBATCH --output={log_path}
 {exports}
-cd {shlex.quote(str(self.project_dir))}
-singularity exec --nv {binds} --pwd {shlex.quote(str(self.project_dir))} {shlex.quote(self.sif)} \\
+cd {cwd}
+singularity exec --nv {binds} --pwd {cwd} {shlex.quote(self.sif)} \\
   python -m runner.run {shlex.quote(str(spec_path))} --train-seed {seed} --out {shlex.quote(str(out_json))}
 """
         script_path = run_dir / f"seed{seed}.sbatch"

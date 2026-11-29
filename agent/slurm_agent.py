@@ -190,8 +190,8 @@ def build_backend(
         project_dir=project_dir,
         sif=sif,
         sbatch_args=sbatch_args,
-        binds=[f"{project_dir}:{project_dir}"],
-        env={"PYTHONPATH": str(project_dir)},
+        binds=[f"{project_dir}:{project_dir}"] if project_dir else [],
+        env={"PYTHONPATH": str(project_dir)} if project_dir else {},
         experiment_id=experiment_id,
         should_stop=should_stop,
         max_parallel=max_parallel,
@@ -385,8 +385,8 @@ def main(argv: list[str] | None = None) -> int:
     _ = parser.add_argument("--workdir", default="artifacts/agent-runs")
     _ = parser.add_argument(
         "--project-dir",
-        default=".",
-        help="SeedGuard checkout path visible to Slurm nodes",
+        default=None,
+        help="SeedGuard checkout visible to Slurm nodes; omit when the image carries the code",
     )
     _ = parser.add_argument("--poll-seconds", type=int, default=15)
     _ = parser.add_argument(
@@ -423,7 +423,7 @@ def main(argv: list[str] | None = None) -> int:
         adapters=[a.strip() for a in args.adapters.split(",") if a.strip()],
         backend_kind=args.backend,
         workdir=Path(args.workdir),
-        project_dir=Path(args.project_dir).resolve(),
+        project_dir=Path(args.project_dir).resolve() if args.project_dir else None,
         image_map=image_map,
         poll_seconds=args.poll_seconds,
         heartbeat_seconds=args.heartbeat_seconds,
