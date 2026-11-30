@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - agent/**
+      - runner/**
       - src/**
       - .github/workflows/agent-bundle.yml
   workflow_dispatch:
@@ -23,10 +24,8 @@ jobs:
         with:
           python-version: "3.10"
 
-      - name: Check the agent imports on the login node's Python
-        run: |
-          pip install --quiet pydantic pyyaml
-          python -c "import agent.slurm_agent"
+      - name: Install the agent's runtime deps
+        run: pip install --quiet pydantic pyyaml
 
       - name: Install ORAS
         run: |
@@ -35,7 +34,9 @@ jobs:
 
       - name: Bundle and push
         run: |
-          tar --exclude=__pycache__ -czf agent.tar.gz agent src
+          tar --exclude=__pycache__ -czf agent.tar.gz agent runner src
+          mkdir -p check && tar -xzf agent.tar.gz -C check
+          (cd check && python -c "import agent.slurm_agent")
           ref="ghcr.io/$(echo '${{ github.repository }}' | tr '[:upper:]' '[:lower:]')/agent:${{ github.sha }}"
           echo '${{ secrets.GITHUB_TOKEN }}' | oras login ghcr.io -u '${{ github.actor }}' --password-stdin
           oras push "$ref" agent.tar.gz:application/gzip
