@@ -1,13 +1,15 @@
 Bootstrap: docker
 From: python:3.10-slim
 
-# SeedGuard Mode A ECR image (Option 2 Step 5).
+# SeedGuard Mode A ECR image.
 # Python 3.10: new enough for pydantic 2.x annotations, and still has torch 2.4.1 wheels.
-# Build on a Linux host / login node (not Windows):
-#   singularity build ecr.sif scripts/ecr.def
-#
-# This image must be able to import the SeedGuard runner *and* run ECR's train_rec.py.
-# Bind-mount the SeedGuard checkout and ECR_SRC at runtime; do not bake data/checkpoints.
+# Built and published by .github/workflows/ecr-image.yml; the cluster pulls it with oras.
+# The runner and adapters are baked in, so jobs need no SeedGuard checkout.
+# ECR_SRC, checkpoints and data stay bind-mounted.
+
+%files
+    runner /app/runner
+    src /app/src
 
 %post
     pip install --no-cache-dir --upgrade pip setuptools wheel
@@ -30,9 +32,9 @@ From: python:3.10-slim
         pyyaml
 
 %environment
+    export PYTHONPATH=/app
     export WANDB_MODE=offline
     export PYTHONUNBUFFERED=1
-    # Caller should also set PYTHONPATH to the SeedGuard checkout and ECR_LAUNCHER=local
     export ECR_LAUNCHER=local
 
 %runscript
