@@ -92,7 +92,7 @@ def config_form() -> dict:
 
         for column, name in zip(st.columns(3) * len(allowed), allowed):
             values["hyperparameters"][name] = column.text_input(
-                name, key="hp_" + name, placeholder="default"
+                name, key="hp_" + name, placeholder=f"default ({allowed[name]})"
             )
     return values
 
