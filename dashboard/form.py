@@ -6,7 +6,7 @@ from dashboard import api
 
 # Fills the form's fields from the uploaded file
 def fill_from_yaml(text: str) -> None:
-    if st.session_state.get("form_from") == text and "dataset" in st.session_state:
+    if st.session_state.get("form_from") == text and "mode" in st.session_state:
         return
 
     st.session_state["form_from"] = text
@@ -22,7 +22,6 @@ def fill_from_yaml(text: str) -> None:
         "adapter": config.get("adapter"),
         "backbone": config.get("backbone"),
         "mode": config.get("mode", "train"),
-        "dataset": config.get("dataset", ""),
         "metrics": config.get("metrics") or [],
         "checkpoints": config.get("checkpoints") or [],
         "train_seeds": ", ".join(str(s) for s in seeds.get("train", [])),
@@ -64,7 +63,8 @@ def config_form() -> dict:
 
         values["mode"] = mode_col.selectbox("Mode", ["train", "evaluate"], key="mode")
 
-        values["dataset"] = st.text_input("Dataset", key="dataset")
+        # Hardcoded for now, not editable
+        values["dataset"] = st.text_input("Dataset", value="redial", disabled=True)
 
         values["metrics"] = st.multiselect(
             "Metrics", list(manifest["valid_metrics"]), key="metrics"
