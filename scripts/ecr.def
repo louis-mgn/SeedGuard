@@ -25,7 +25,8 @@ From: python:3.10-slim
     pip install --no-cache-dir \
         "numpy<2" \
         torch_geometric==2.5.3 \
-        transformers==4.15.0 \
+        transformers==4.16.2 \
+        tokenizers==0.12.1 \
         accelerate==0.8.0 \
         einops loguru wandb tqdm gdown \
         "pydantic>=2.14,<3" \
