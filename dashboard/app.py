@@ -1,6 +1,14 @@
+from __future__ import annotations
 from pathlib import Path
-import streamlit as st
-from dashboard import api
+import sys
+
+# Repo root on sys.path so `dashboard.*` and `src.*` import cleanly.
+_ROOT = Path(__file__).resolve().parents[1]
+if str(_ROOT) not in sys.path:
+    sys.path.insert(0, str(_ROOT))
+
+import streamlit as st  # noqa: E402
+from dashboard import api  # noqa: E402
 
 ASSETS = Path(__file__).parent / "assets"
 
