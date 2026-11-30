@@ -1,4 +1,3 @@
-import time
 import streamlit as st
 from dashboard import api, form
 
@@ -34,17 +33,8 @@ if st.button(
 
     try:
         experiment_id = api.queue_experiment(config)
-        with st.spinner("Waiting for the agent to train and evaluate..."):
-            status = "queued"
-            while status in ("queued", "running"):
-                time.sleep(2)
-                status = api.get_experiment(experiment_id)["status"]
-
     except RuntimeError as error:
         st.error(str(error))
         st.stop()
 
-    if status == "completed":
-        st.success("Completed. See the results on the Results page.")
-    else:
-        st.error(f"The experiment ended as {status}")
+    st.success(f"Queued as `{experiment_id}`. Follow it on the Results page.")
