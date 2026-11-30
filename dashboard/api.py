@@ -5,7 +5,7 @@ API_URL = os.environ.get("SEEDGUARD_API_URL", "http://127.0.0.1:8000")
 
 
 def queue_experiment(config: dict) -> str:
-    response = send_request("POST", "/experiments", body={"config": config})
+    response = send_request("POST", "/experiments", body=config)
     return response["experiment_id"]
 
 

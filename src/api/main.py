@@ -8,7 +8,7 @@ Mounted alongside the existing sync ``/experiment/run`` routes (see
 ``src/api/main.py``). This module is the *control plane* for Option 2:
 
 Public (no agent token)
-  POST   /experiments              — queue a YAML/JSON experiment (202)
+  POST   /experiments              — queue an experiment
   GET    /experiments              — list recent experiments
   GET    /experiments/{id}         — status, jobs, decisions
   POST   /experiments/{id}/cancel  — set cancel_requested for the agent
@@ -30,10 +30,11 @@ import secrets
 from pathlib import Path
 from typing import Any
 
-import yaml
 from dotenv import load_dotenv
-from fastapi import Header, HTTPException, Response
-from pydantic import BaseModel, Field, ValidationError
+from fastapi import Header, HTTPException, Request, Response
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel, Field
 
 from src.db import connect
 from src.db import experiments
@@ -58,6 +59,17 @@ _ENV_FILE = Path(__file__).resolve().parents[2] / ".env"
 _ = load_dotenv(_ENV_FILE)
 
 
+@app.exception_handler(RequestValidationError)
+def invalid_request(request: Request, error: RequestValidationError) -> JSONResponse:
+    problems = [
+        f"- `{'.'.join(str(part) for part in problem['loc'][1:]) or 'config'}`: {problem['msg']}"
+        for problem in error.errors()
+    ]
+    return JSONResponse(
+        status_code=422, content={"detail": "Invalid request:\n" + "\n".join(problems)}
+    )
+
+
 class ExperimentRequest(BaseModel):
     config: str
     adaptive: bool = False
@@ -65,15 +77,6 @@ class ExperimentRequest(BaseModel):
     max_seeds: int | None = Field(default=None, ge=1)
     batch_size: int = Field(default=2, ge=1)
     stability_threshold: float = Field(default=0.05, ge=0)
-
-
-class CreateExperimentBody(BaseModel):
-    """YAML text or already-parsed JSON object in ``config``.
-
-    ``stopping`` here overrides a ``stopping:`` block inside the YAML.
-    """
-
-    config: str | dict[str, Any]
 
 
 class LeaseBody(BaseModel):
@@ -184,33 +187,6 @@ def _load_manifest(name: str):
     return importlib.import_module(f"src.adapters.{name}.manifest").MANIFEST
 
 
-def _parse_config(raw: str | dict[str, Any]) -> dict[str, Any]:
-    """Normalize client payloads into a plain Spec dict.
-
-    Accepts a YAML string or a dict. PowerShell ``ConvertTo-Json`` sometimes
-    wraps ``Get-Content`` as an object with ``value`` / ``PS*`` keys — unwrap that.
-    """
-    if isinstance(raw, dict):
-        # PowerShell ConvertTo-Json sometimes wraps a file as an object with PS* keys.
-        if "adapter" not in raw and "value" in raw and isinstance(raw["value"], str):
-            loaded = yaml.safe_load(raw["value"])
-        else:
-            loaded = {
-                key: value
-                for key, value in raw.items()
-                if not str(key).startswith("PS") and key not in {"value", "ReadCount"}
-            }
-            if "adapter" not in loaded and isinstance(raw.get("value"), str):
-                loaded = yaml.safe_load(raw["value"])
-        if not isinstance(loaded, dict):
-            raise ValueError("config must be a YAML/JSON object")
-        return loaded
-    loaded = yaml.safe_load(raw)
-    if not isinstance(loaded, dict):
-        raise ValueError("config must be a YAML/JSON object")
-    return loaded
-
-
 def require_agent_token(
     authorization: str | None = Header(default=None),
 ) -> None:
@@ -229,23 +205,12 @@ def require_agent_token(
 
 
 @app.post("/experiments", status_code=202)
-def create_experiment(body: CreateExperimentBody) -> dict[str, Any]:
+def create_experiment(spec: Spec) -> dict[str, Any]:
     """Queue an experiment for the cluster agent (does not train inline)."""
     try:
-        # TODO remove later when made into a form
-        config = _parse_config(body.config)
-        parsed = Spec.model_validate(config)
-        manifest = _load_manifest(parsed.adapter)
-        manifest.validate_spec(parsed)
-    except ValidationError as error:
-        problems = [
-            f"- `{'.'.join(str(part) for part in problem['loc']) or 'config'}`: {problem['msg']}"
-            for problem in error.errors()
-        ]
-        raise HTTPException(
-            status_code=422, detail="Invalid config:\n" + "\n".join(problems)
-        ) from error
-    except (ValueError, yaml.YAMLError) as error:
+        manifest = _load_manifest(spec.adapter)
+        manifest.validate_spec(spec)
+    except ValueError as error:
         raise HTTPException(
             status_code=422, detail=f"Invalid config: {error}"
         ) from error
@@ -254,7 +219,7 @@ def create_experiment(body: CreateExperimentBody) -> dict[str, Any]:
         with connect() as connection:
             created = experiments.create_experiment(
                 connection,
-                config,
+                spec.model_dump(exclude_unset=True),
                 stopping=manifest.stopping,
                 resources=manifest.resources,
             )

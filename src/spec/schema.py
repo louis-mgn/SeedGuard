@@ -7,7 +7,7 @@ Class Spec to be updated if we change the structure of the YAML input file
 
 from __future__ import annotations
 
-from typing import Literal, Optional
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
@@ -33,7 +33,6 @@ class Spec(BaseModel):
     adapter: str
     backbone: str
     dataset: str
-    data_path: Optional[str] = None  # only for custom/private data
     mode: Literal["train", "evaluate"] = "train"
     checkpoints: list[str] = Field(default_factory=list)
     hyperparameters: dict[str, float | int] = Field(default_factory=dict)
