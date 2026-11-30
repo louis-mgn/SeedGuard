@@ -1,0 +1,14 @@
+/* Styling Streamlit's theme can't do. Loaded on every page by app.py. */
+
+/* Red cancel button: the button created with key="cancel" */
+.st-key-cancel button {
+    background: #dc2626;
+    border-color: #dc2626;
+    color: white;
+}
+
+.st-key-cancel button:hover {
+    background: #b91c1c;
+    border-color: #b91c1c;
+    color: white;
+}

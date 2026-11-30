@@ -13,14 +13,14 @@ MANIFEST = Manifest(
     backbones={
         "linear": {
             "library_model": "linear",
-            "allowed_params": [
-                "learning_rate",
-                "epochs",
-                "batch_size",
-                "init_scale",
-                "infer_samples",
-                "infer_noise",
-            ],
+            "allowed_params": {
+                "learning_rate": 0.05,
+                "epochs": 30,
+                "batch_size": 32,
+                "init_scale": 1.0,
+                "infer_samples": 20,
+                "infer_noise": 0,
+            },
         },
     },
     valid_metrics=("mse", "mae", "r2"),

@@ -61,7 +61,7 @@ poetry run python -m agent.slurm_agent `
 
 ```powershell
 $env:PYTHONPATH = "."
-poetry run streamlit run dashboard/app.py
+poetry run python -m streamlit run dashboard/app.py
 ```
 
 API docs: http://127.0.0.1:8000/docs · Dashboard: http://localhost:8501
