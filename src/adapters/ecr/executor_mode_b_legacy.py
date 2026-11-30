@@ -4,6 +4,8 @@ Kept for reference. Option 2 uses ``executor.py`` (Mode A: local subprocess
 inside the container). Do not import this from the runner.
 """
 
+from __future__ import annotations
+
 # Copied from the pushed fix/functional_slice executor before Mode A work.
 import glob
 import hashlib

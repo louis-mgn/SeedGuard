@@ -292,7 +292,11 @@ def agent_lease(
         defaults = _load_manifest(leased["adapter"]).resources
     except ValueError:
         defaults = {}
-    leased["resources"] = {**defaults, **(leased.get("resources") or {})}
+    resources = {**defaults, **(leased.get("resources") or {})}
+    evaluate_time = resources.pop("time_evaluate", None)
+    if evaluate_time and (leased.get("spec") or {}).get("mode") == "evaluate":
+        resources["time"] = evaluate_time
+    leased["resources"] = resources
     return leased
 
 

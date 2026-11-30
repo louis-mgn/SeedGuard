@@ -35,7 +35,7 @@ class Spec(BaseModel):
     dataset: str
     mode: Literal["train", "evaluate"] = "train"
     checkpoints: list[str] = Field(default_factory=list)
-    hyperparameters: dict[str, float | int] = Field(default_factory=dict)
+    hyperparameters: dict[str, bool | int | float] = Field(default_factory=dict)
     seeds: Seeds
     metrics: list[str] = Field(min_length=1)
 

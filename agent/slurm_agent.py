@@ -262,17 +262,26 @@ class SlurmAgent:
         keeper = LeaseKeeper(
             self.api, experiment_id, self.agent_id, self.heartbeat_seconds
         )
-        backend = build_backend(
-            self.backend_kind,
-            workdir=exp_dir,
-            project_dir=self.project_dir,
-            image_map=self.image_map,
-            adapter=spec.adapter,
-            experiment_id=experiment_id,
-            resources=resources,
-            should_stop=keeper.cancelled.is_set,
-            max_parallel=self.max_parallel,
-        )
+        try:
+            backend = build_backend(
+                self.backend_kind,
+                workdir=exp_dir,
+                project_dir=self.project_dir,
+                image_map=self.image_map,
+                adapter=spec.adapter,
+                experiment_id=experiment_id,
+                resources=resources,
+                should_stop=keeper.cancelled.is_set,
+                max_parallel=self.max_parallel,
+            )
+        except Exception as error:
+            log(f"{experiment_id} -> failed ({error})")
+            _ = self.api.request(
+                "POST",
+                f"/agent/experiments/{experiment_id}/complete",
+                {"status": "failed", "stop_info": {"reason": str(error)}},
+            )
+            return None
 
         def on_seed_done(seed: int, result: dict[str, Any]) -> None:
             # Persist each seed as soon as it finishes (not only at the end).

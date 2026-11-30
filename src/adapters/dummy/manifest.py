@@ -6,6 +6,8 @@ and min/max values and then create a method def resolve_hyperparameters(self, sp
 just a bit like Saad's generated code
 """
 
+from __future__ import annotations
+
 from src.adapters.base import Manifest
 
 MANIFEST = Manifest(
