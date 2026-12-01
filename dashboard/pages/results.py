@@ -44,11 +44,15 @@ table["created_at"] = created.dt.tz_convert(st.context.timezone).dt.strftime(
     "%Y-%m-%d %H:%M"
 )  # IDK what this syntax is but apparantely shows the browser's timezone instead of the UTC
 
-chosen_statuses = st.pills(
-    "Status", sorted(table["status"].unique()), selection_mode="multi"
+chosen_status = st.selectbox(
+    "Status",
+    sorted(table["status"].unique()),
+    index=None,
+    placeholder="All statuses",
+    width=250,
 )
-if chosen_statuses:
-    table = table[table["status"].isin(chosen_statuses)]
+if chosen_status:
+    table = table[table["status"] == chosen_status]
 
 selection = st.dataframe(
     table[["created_at", "adapter", "backbone", "status", "experiment_id"]],
