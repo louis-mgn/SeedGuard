@@ -1,31 +1,3 @@
-"""Option 2 agent: lease whole experiments, run decide() + a backend, post results.
-
-Role in the architecture
-------------------------
-Azure hosts the API + Postgres (control plane). This process runs on a laptop
-or AI-Lab *login node* (execution plane). It never trains models itself; it:
-
-1. Leases one queued experiment from the API (Bearer token).
-2. Builds a backend (local subprocess or Slurm + Singularity).
-3. Calls ``run_experiment`` which loops ``decide()`` → ``backend.run_batch``.
-4. Posts each seed result, each decision, heartbeats, then ``complete``.
-
-Does not import adapters. Leaves ``agent/slurm_agent.py`` (ECR-specific) unchanged.
-
-Examples
---------
-Local dummy smoke::
-
-  poetry run python -m agent.option2_agent ^
-    --api http://127.0.0.1:8000 --token %SEEDGUARD_AGENT_TOKEN% ^
-    --backend local --workdir artifacts/agent-runs --adapters dummy --once
-
-AI-Lab Slurm + singularity::
-
-  python -m agent.option2_agent --api https://... --token ... ^
-    --backend slurm --image dummy=/path/dummy.sif --workdir ~/sg-runs --once
-"""
-
 from __future__ import annotations
 
 import argparse
@@ -105,10 +77,11 @@ class LeaseKeeper(threading.Thread):
 class ApiClient:
     """Thin HTTP client for Option 2 agent routes (Bearer auth, JSON bodies)."""
 
-    def __init__(self, base_url: str, token: str, timeout: int = 60):
+    def __init__(self, base_url: str, token: str, timeout: int = 60, retries: int = 10):
         self.base_url = base_url.rstrip("/")
         self.token = token
         self.timeout = timeout
+        self.retries = retries
 
     def request(
         self,
@@ -116,24 +89,36 @@ class ApiClient:
         path: str,
         payload: dict[str, Any] | None = None,
     ) -> dict[str, Any] | None:
-        """Call ``base_url + path``. Returns ``None`` on HTTP 204 (empty lease queue)."""
+        """Call ``base_url + path``. Returns ``None`` on HTTP 204 (empty lease queue).
+
+        Connection errors and 5xx responses are retried with exponential backoff.
+        """
         url = f"{self.base_url}{path}"
         data = json.dumps(payload).encode() if payload is not None else None
         req = urllib.request.Request(url, data=data, method=method)
         req.add_header("Authorization", f"Bearer {self.token}")
         if data is not None:
             req.add_header("Content-Type", "application/json")
-        try:
-            with urllib.request.urlopen(req, timeout=self.timeout) as response:
-                if response.status == 204:
+        for attempt in range(1, self.retries + 1):
+            try:
+                with urllib.request.urlopen(req, timeout=self.timeout) as response:
+                    if response.status == 204:
+                        return None
+                    body = response.read()
+                    return json.loads(body) if body else {}
+            except urllib.error.HTTPError as error:
+                if error.code == 204:
                     return None
-                body = response.read()
-                return json.loads(body) if body else {}
-        except urllib.error.HTTPError as error:
-            if error.code == 204:
-                return None
-            detail = error.read().decode("utf-8", errors="replace")
-            raise RuntimeError(f"{method} {url} -> {error.code}: {detail}") from error
+                detail = error.read().decode("utf-8", errors="replace")
+                if error.code < 500 or attempt == self.retries:
+                    raise RuntimeError(
+                        f"{method} {url} -> {error.code}: {detail}"
+                    ) from error
+            except OSError:
+                if attempt == self.retries:
+                    raise
+            log(f"{method} {path} failed (attempt {attempt}), retrying")
+            time.sleep(min(2**attempt, 60))
 
 
 def parse_image_map(values: list[str]) -> dict[str, str]:
@@ -351,7 +336,14 @@ class SlurmAgent:
     def run(self, *, once: bool = False) -> int:
         """Poll for leases forever, or process at most one if ``once`` is set."""
         while True:
-            lease = self.lease()
+            try:
+                lease = self.lease()
+            except (OSError, RuntimeError) as error:
+                if once:
+                    raise
+                log(f"lease failed ({error})")
+                time.sleep(self.poll_seconds)
+                continue
             if lease is None:
                 if once:
                     log("no experiment to lease")
