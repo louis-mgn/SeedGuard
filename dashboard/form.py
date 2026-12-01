@@ -1,0 +1,128 @@
+import json
+import streamlit as st
+import yaml
+from dashboard import api
+
+
+# Fills the form's fields from the uploaded file
+def fill_from_yaml(text: str) -> None:
+    if st.session_state.get("form_from") == text and "mode" in st.session_state:
+        return
+
+    st.session_state["form_from"] = text
+
+    try:
+        config = yaml.safe_load(text) or {}
+    except yaml.YAMLError as error:
+        st.error(f"Could not read the file: {error}")
+        st.stop()
+
+    seeds = config.get("seeds") or {}
+    fields = {
+        "adapter": config.get("adapter"),
+        "backbone": config.get("backbone"),
+        "mode": config.get("mode", "train"),
+        "metrics": config.get("metrics") or [],
+        "checkpoints": config.get("checkpoints") or [],
+        "train_seeds": ", ".join(str(s) for s in seeds.get("train", [])),
+        "infer_seeds": ", ".join(str(s) for s in seeds.get("infer", [])),
+        "split_seed": seeds.get("split", 0),
+    }
+
+    for key, value in fields.items():
+        if value is None:
+            st.session_state.pop(key, None)
+        else:
+            st.session_state[key] = value
+
+    for key in [key for key in st.session_state if key.startswith("hp_")]:
+        del st.session_state[key]
+
+    for name, value in (config.get("hyperparameters") or {}).items():
+        st.session_state["hp_" + name] = str(value)
+
+
+# Builds the form, returns what is in the fields
+def config_form() -> dict:
+    try:
+        adapters = api.list_adapters()
+    except RuntimeError as error:
+        st.error(str(error))
+        st.stop()
+
+    values = {}
+    with st.container(border=True):
+        adapter_col, backbone_col, mode_col = st.columns(3)
+
+        values["adapter"] = adapter_col.selectbox("Adapter", adapters, key="adapter")
+        manifest = api.get_adapter(values["adapter"])
+
+        values["backbone"] = backbone_col.selectbox(
+            "Backbone", list(manifest["backbones"]), key="backbone"
+        )
+
+        values["mode"] = mode_col.selectbox("Mode", ["train", "evaluate"], key="mode")
+
+        # Hardcoded for now, not editable
+        values["dataset"] = st.text_input("Dataset", value="redial", disabled=True)
+
+        values["metrics"] = st.multiselect(
+            "Metrics", list(manifest["valid_metrics"]), key="metrics"
+        )
+
+        if values["mode"] == "evaluate":
+            values["checkpoints"] = st.multiselect(
+                "Checkpoints",
+                api.list_checkpoints(values["adapter"]),
+                key="checkpoints",
+            )
+
+        st.markdown("**Seeds**")
+        train_col, infer_col, split_col = st.columns(3)
+        st.session_state.setdefault("split_seed", 0)
+
+        if values["mode"] == "train":
+            values["train_seeds"] = train_col.text_input("Train", key="train_seeds")
+        values["infer_seeds"] = infer_col.text_input("Infer", key="infer_seeds")
+        values["split_seed"] = split_col.number_input("Split", step=1, key="split_seed")
+
+        st.markdown("**Hyperparameters** (empty = adapter default)")
+        values["hyperparameters"] = {}
+        allowed = manifest["backbones"][values["backbone"]]["allowed_params"]
+
+        for column, name in zip(st.columns(3) * len(allowed), allowed):
+            values["hyperparameters"][name] = column.text_input(
+                name, key="hp_" + name, placeholder=f"default ({allowed[name]})"
+            )
+    return values
+
+
+# Builds the config object from the form
+def build_config(values: dict) -> dict:
+    hyperparameters = {
+        name: json.loads(text)
+        for name, text in values["hyperparameters"].items()
+        if text.strip()
+    }
+
+    seeds = {
+        "infer": json.loads(f"[{values['infer_seeds']}]"),
+        "split": int(values["split_seed"]),
+    }
+
+    config = {
+        "adapter": values["adapter"],
+        "backbone": values["backbone"],
+        "dataset": values["dataset"],
+        "mode": values["mode"],
+        "hyperparameters": hyperparameters,
+        "seeds": seeds,
+        "metrics": values["metrics"],
+    }
+
+    if values["mode"] == "train":
+        seeds["train"] = json.loads(f"[{values['train_seeds']}]")
+    else:
+        config["checkpoints"] = values["checkpoints"]
+
+    return config
