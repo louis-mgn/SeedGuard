@@ -35,18 +35,42 @@ if not experiment_rows:
     st.info("No results yet. Queue an experiment on the Runner page.")
     st.stop()
 
-# Results selector
-labels = [
-    f"{row['experiment_id'][:8]}  ·  {row.get('status', '?')}  ·  {str(row.get('created_at', ''))[:16]}"
-    for row in experiment_rows
-]
-experiment_id = experiment_rows[labels.index(st.selectbox("Experiment", labels))][
-    "experiment_id"
-]
 
-jobs: list[dict] = []
-status = None
-stop_info = None
+# Experiment table: select a row to show results
+table = pd.DataFrame(experiment_rows)
+
+created = pd.to_datetime(table["created_at"], utc=True)  # the API sends UTC
+table["created_at"] = created.dt.tz_convert(st.context.timezone).dt.strftime(
+    "%Y-%m-%d %H:%M"
+)  # IDK what this syntax is but apparantely shows the browser's timezone instead of the UTC
+
+chosen_status = st.selectbox(
+    "Status",
+    sorted(table["status"].unique()),
+    index=None,
+    placeholder="All statuses",
+    width=250,
+)
+if chosen_status:
+    table = table[table["status"] == chosen_status]
+
+selection = st.dataframe(
+    table[["created_at", "adapter", "backbone", "status", "experiment_id"]],
+    column_config={
+        "created_at": "Created",
+        "adapter": "Adapter",
+        "backbone": "Model",
+        "status": "Status",
+        "experiment_id": "ID",
+    },
+    hide_index=True,
+    height=300,
+    on_select="rerun",
+    selection_mode="single-row-required",  # radio button
+)
+
+selected_row = selection.selection.rows[0]
+experiment_id = table.iloc[selected_row]["experiment_id"]
 
 # Get result
 try:
@@ -92,13 +116,20 @@ if status in ("queued", "running"):
                 st.rerun()
 
 
+# Nothing to show yet: just a message
+if not result.metrics:
+    notices = {
+        "queued": (st.info, "Waiting for an agent to pick this experiment up."),
+        "running": (st.info, "Experiment is running, check back later."),
+        "cancelled": (st.warning, "Cancelled before any seed finished."),
+        "failed": (st.error, "Failed before any seed finished."),
+    }
+    show_notice, text = notices.get(status, (st.info, "No results."))
+    show_notice(text)
+    st.stop()
+
 # Seed matrix
 st.subheader("Seed matrix")
-
-if not result.metrics:
-    if status in ("queued", "running"):
-        st.info("No seed results yet. Refresh once the agent has posted some.")
-    st.stop()
 
 metric = st.selectbox("Metric", result.metrics)  # Metric selector
 matrix = pd.DataFrame.from_dict(result.matrix(metric), orient="index")
