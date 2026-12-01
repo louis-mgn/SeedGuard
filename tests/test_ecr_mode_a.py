@@ -109,6 +109,7 @@ class ExecutorModeATests(unittest.TestCase):
             ckpt.mkdir(parents=True)
             dump = work / "save" / "redial_rec" / "rank_dump.jsonl"
             dump.parent.mkdir(parents=True)
+            (work / "train_rec.py").touch()
 
             # Layout: checkpoint_path.parents[2] == work
             self.assertEqual(ckpt.parents[2], work)
