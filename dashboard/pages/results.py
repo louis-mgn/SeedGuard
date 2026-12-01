@@ -35,18 +35,38 @@ if not experiment_rows:
     st.info("No results yet. Queue an experiment on the Runner page.")
     st.stop()
 
-# Results selector
-labels = [
-    f"{row['experiment_id'][:8]}  ·  {row.get('status', '?')}  ·  {str(row.get('created_at', ''))[:16]}"
-    for row in experiment_rows
-]
-experiment_id = experiment_rows[labels.index(st.selectbox("Experiment", labels))][
-    "experiment_id"
-]
 
-jobs: list[dict] = []
-status = None
-stop_info = None
+# Experiment table: select a row to show results
+table = pd.DataFrame(experiment_rows)
+
+created = pd.to_datetime(table["created_at"], utc=True)  # the API sends UTC
+table["created_at"] = created.dt.tz_convert(st.context.timezone).dt.strftime(
+    "%Y-%m-%d %H:%M"
+)  # IDK what this syntax is but apparantely shows the browser's timezone instead of the UTC
+
+chosen_statuses = st.pills(
+    "Status", sorted(table["status"].unique()), selection_mode="multi"
+)
+if chosen_statuses:
+    table = table[table["status"].isin(chosen_statuses)]
+
+selection = st.dataframe(
+    table[["created_at", "adapter", "backbone", "status", "experiment_id"]],
+    column_config={
+        "created_at": "Created",
+        "adapter": "Adapter",
+        "backbone": "Model",
+        "status": "Status",
+        "experiment_id": "ID",
+    },
+    hide_index=True,
+    height=300,
+    on_select="rerun",
+    selection_mode="single-row-required",  # radio button
+)
+
+selected_row = selection.selection.rows[0]
+experiment_id = table.iloc[selected_row]["experiment_id"]
 
 # Get result
 try:
