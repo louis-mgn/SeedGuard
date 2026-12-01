@@ -30,28 +30,27 @@ class ChartTheme:
     muted: str
 
 
-# Facecolors match Streamlit / style.css page surfaces (not a separate
-# matplotlib gray). Keep in sync with:
-#   style.css --sg-bg-* / --sg-text-* / --sg-lead-* / --sg-spread-*
-#   .streamlit/config.toml [theme.light] / [theme.dark]
+# Facecolors match Streamlit / style.css page surfaces (forced dark).
+# Keep in sync with style.css --sg-* and .streamlit/config.toml [theme].
 DARK = ChartTheme(
     name="dark",
-    figure="#0e1117",  # --sg-bg-dark / theme.dark.backgroundColor
+    figure="#0e1117",  # --sg-bg-dark / theme.backgroundColor
     panel="#0e1117",  # same as page so axes don't paint a gray inset
     lead="#2ec4b6",  # --sg-lead-dark
     spread="#e89c3f",  # --sg-spread-dark
-    ink="#fafafa",  # --sg-text-dark / theme.dark.textColor
+    ink="#fafafa",  # --sg-text-dark / theme.textColor
     muted="#a3a8b4",  # --sg-muted-dark
 )
 
+# Kept for resolve_theme("light") callers; dashboard forces dark only.
 LIGHT = ChartTheme(
     name="light",
-    figure="#ffffff",  # --sg-bg-light / theme.light.backgroundColor
-    panel="#ffffff",  # same as page so axes don't paint a gray inset
-    lead="#0f766e",  # --sg-lead-light
-    spread="#c2410c",  # --sg-spread-light
-    ink="#31333f",  # --sg-text-light / theme.light.textColor
-    muted="#5c5e6a",  # --sg-muted-light
+    figure="#ffffff",
+    panel="#ffffff",
+    lead="#0f766e",
+    spread="#c2410c",
+    ink="#31333f",
+    muted="#5c5e6a",
 )
 
 THEMES: dict[str, ChartTheme] = {"dark": DARK, "light": LIGHT}
@@ -256,10 +255,7 @@ def show_lead_vs_spread(
     figure = plot_lead_vs_spread(payload, theme=colors)
     st.pyplot(figure, clear_figure=True)
     st.caption(
-        f"{'Teal' if colors.name == 'dark' else 'Deep teal'} = claimed lead "
-        "(ECR over UniCRS / baseline) or mean. "
-        f"{'Amber' if colors.name == 'dark' else 'Burnt orange'} = seed spread "
-        "(best − worst). One combined paired chart "
-        f"({colors.name} theme)."
+        "Teal = claimed lead (ECR over UniCRS / baseline) or mean. "
+        "Amber = seed spread (best − worst). One combined paired chart."
     )
     plt.close(figure)

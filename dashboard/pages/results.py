@@ -23,7 +23,6 @@ import streamlit as st
 from dashboard import api
 from dashboard import graphs
 from dashboard.export import build_case_study_pdf
-from dashboard.theme_ui import get_app_theme
 from src.results import ExperimentResult
 
 # Developer mode is kept in the session, so it stays on across reruns until toggled off
@@ -146,8 +145,7 @@ st.header("Case study charts")
 st.caption(
     "Paste metric → claimed lead over a baseline for the paired chart "
     '(e.g. `{"mse": 0.05, "r2": 0.02}`). Leave empty to pair mean vs seed '
-    "spread on the same chart. Dark/Light follows the Mode toggle at the "
-    "bottom of the left sidebar."
+    "spread on the same chart."
 )
 leads_text = st.text_area("Baseline leads (JSON object)", value="")
 leads: dict[str, float] | None = None
@@ -161,28 +159,26 @@ if leads_text.strip():
         st.error(f"Invalid leads JSON: {error}")
         st.stop()
 
-chart_theme = get_app_theme()
-
 try:
     stats = api.experiment_stats(experiment_id, leads=leads)
 except RuntimeError as error:
     st.error(str(error))
     st.stop()
 
-# Drop any PDF built for a previous experiment / leads / appearance.
-pdf_key = f"case_pdf:{experiment_id}:{leads_text.strip()}:{metric}:{chart_theme}"
+# Drop any PDF built for a previous experiment / leads selection.
+pdf_key = f"case_pdf:{experiment_id}:{leads_text.strip()}:{metric}"
 if st.session_state.get("case_pdf_key") != pdf_key:
     st.session_state.pop("case_pdf", None)
     st.session_state["case_pdf_key"] = pdf_key
 
 graphs.show_case_table(stats["case_table"])
-graphs.show_lead_vs_spread(stats["lead_vs_spread"], theme=chart_theme)
+graphs.show_lead_vs_spread(stats["lead_vs_spread"], theme="dark")
 
 st.divider()
 st.subheader("Export")
 pdf = st.session_state.get("case_pdf")
 # Single clear flow: Export until ready, then Download only (Export returns
-# when experiment / leads / metric / appearance change and invalidate the PDF).
+# when experiment / leads / metric change and invalidate the PDF).
 if not pdf:
     st.caption(
         "Click Export PDF to build the file (seed matrix, case table, and chart). "
@@ -200,14 +196,14 @@ if not pdf:
                     seed_matrix=matrix,
                     stability=summary,
                     metric=metric,
-                    theme=chart_theme,
+                    theme="dark",
                 ),
             }
         st.rerun()
 else:
     st.caption(
-        "PDF ready. Download below. Change leads, metric, or sidebar Mode to "
-        "invalidate and show Export again."
+        "PDF ready. Download below. Change leads or metric to invalidate and "
+        "show Export again."
     )
     st.download_button(
         "Download PDF",
