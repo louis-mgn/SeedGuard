@@ -5,6 +5,8 @@ set -uo pipefail
 REPO="${SEEDGUARD_REGISTRY:-ghcr.io/louis-mgn/seedguard}"
 BUNDLE="${SEEDGUARD_BUNDLE:-$HOME/agent-bundle}"
 IMAGES="${SEEDGUARD_IMAGES:-$HOME/images}"
+ECR_HOME="${SEEDGUARD_ECR_HOME:-$HOME/ecr}"
+ECR_SRC_REF="${SEEDGUARD_ECR_SRC_REF:-ghcr.io/cosminraita/ecr/src:latest}"
 
 sync_artifact() {
     local name="$1" ref="$2" dir="$3" digest="$3/.$1.digest"
@@ -31,3 +33,11 @@ if [ "$bundle_state" = "bundle updated" ]; then
 fi
 
 sync_artifact image "$REPO/ecr:latest" "$IMAGES"
+
+if [ -n "$ECR_SRC_REF" ]; then
+    ecr_src_state="$(sync_artifact ecr-src "$ECR_SRC_REF" "$ECR_HOME")"
+    echo "$ecr_src_state"
+    if [ "$ecr_src_state" = "ecr-src updated" ]; then
+        tar -xzf "$ECR_HOME/ecr-src.tar.gz" -C "$ECR_HOME"
+    fi
+fi
