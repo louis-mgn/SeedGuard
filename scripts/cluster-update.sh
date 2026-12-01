@@ -6,7 +6,7 @@ REPO="${SEEDGUARD_REGISTRY:-ghcr.io/louis-mgn/seedguard}"
 BUNDLE="${SEEDGUARD_BUNDLE:-$HOME/agent-bundle}"
 IMAGES="${SEEDGUARD_IMAGES:-$HOME/images}"
 ECR_HOME="${SEEDGUARD_ECR_HOME:-$HOME/ecr}"
-ECR_SRC_REF="${SEEDGUARD_ECR_SRC_REF:-ghcr.io/cosminraita/ecr/src:latest}"
+ECR_SRC_REF="${SEEDGUARD_ECR_SRC_REF-ghcr.io/cosminraita/ecr/src:latest}"
 
 sync_artifact() {
     local name="$1" ref="$2" dir="$3" digest="$3/.$1.digest"
@@ -21,7 +21,24 @@ sync_artifact() {
         echo "$name unchanged"
         return 0
     fi
-    oras pull "$ref" -o "$dir" || { rm -f "$digest.next"; echo "$name pull failed"; return 1; }
+
+    local tmp="$dir/.$name.incoming"
+    rm -rf "$tmp"
+    mkdir -p "$tmp"
+    if ! oras pull "$ref" -o "$tmp"; then
+        rm -rf "$tmp" "$digest.next"
+        echo "$name pull failed"
+        return 1
+    fi
+    if [ -z "$(ls -A "$tmp")" ]; then
+        rm -rf "$tmp" "$digest.next"
+        echo "$name pull empty"
+        return 1
+    fi
+    for pulled in "$tmp"/*; do
+        mv -f "$pulled" "$dir/$(basename "$pulled")"
+    done
+    rm -rf "$tmp"
     mv "$digest.next" "$digest"
     echo "$name updated"
 }
