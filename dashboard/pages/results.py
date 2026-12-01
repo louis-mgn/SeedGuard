@@ -112,13 +112,20 @@ if status in ("queued", "running"):
                 st.rerun()
 
 
+# Nothing to show yet: just a message
+if not result.metrics:
+    notices = {
+        "queued": (st.info, "Waiting for an agent to pick this experiment up."),
+        "running": (st.info, "Experiment is running, check back later."),
+        "cancelled": (st.warning, "Cancelled before any seed finished."),
+        "failed": (st.error, "Failed before any seed finished."),
+    }
+    show_notice, text = notices.get(status, (st.info, "No results."))
+    show_notice(text)
+    st.stop()
+
 # Seed matrix
 st.subheader("Seed matrix")
-
-if not result.metrics:
-    if status in ("queued", "running"):
-        st.info("No seed results yet. Refresh once the agent has posted some.")
-    st.stop()
 
 metric = st.selectbox("Metric", result.metrics)  # Metric selector
 matrix = pd.DataFrame.from_dict(result.matrix(metric), orient="index")
