@@ -7,6 +7,7 @@ on:
       - agent/**
       - runner/**
       - src/**
+      - scripts/cluster-*.sh
       - .github/workflows/agent-bundle.yml
   workflow_dispatch:
 
@@ -34,10 +35,11 @@ jobs:
 
       - name: Bundle and push
         run: |
-          tar --exclude=__pycache__ -czf agent.tar.gz agent runner src
+          tar --exclude=__pycache__ -czf agent.tar.gz agent runner src scripts/cluster-update.sh scripts/cluster-watch.sh
           mkdir -p check && tar -xzf agent.tar.gz -C check
           (cd check && python -c "import agent.slurm_agent")
           ref="ghcr.io/$(echo '${{ github.repository }}' | tr '[:upper:]' '[:lower:]')/agent:${{ github.sha }}"
           echo '${{ secrets.GITHUB_TOKEN }}' | oras login ghcr.io -u '${{ github.actor }}' --password-stdin
           oras push "$ref" agent.tar.gz:application/gzip
+          oras tag "$ref" latest
           echo "oras pull $ref -o \$HOME/agent-bundle" >> "$GITHUB_STEP_SUMMARY"

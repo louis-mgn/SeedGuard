@@ -27,7 +27,7 @@ if st.button(
     except ValueError:
         st.error(
             "Seeds must be whole numbers separated by commas, "
-            "and hyperparameters must be numbers."
+            "and hyperparameters must be numbers, true or false."
         )
         st.stop()
 

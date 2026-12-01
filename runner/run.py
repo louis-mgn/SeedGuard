@@ -63,9 +63,9 @@ def run_job(adapter: Adapter, spec: Spec, unit: int | str) -> dict:
                 str(infer_seed): adapter.evaluate(trained, infer_seed, spec.metrics)
                 for infer_seed in spec.seeds.infer
             },  # str: same keys as in the JSON file
-            determinism=adapter.check_determinism(
-                trained, spec.seeds.infer[0], spec.metrics
-            ),
+            determinism=None
+            if evaluating
+            else adapter.check_determinism(trained, spec.seeds.infer[0], spec.metrics),
             fingerprint=adapter.fingerprint(),
         )
     except Exception:
