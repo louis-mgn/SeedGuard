@@ -73,8 +73,13 @@ def _dataframe_table(frame: pd.DataFrame, col_widths: list[float] | None = None)
     return table
 
 
-def _chart_image(payload: dict[str, Any], *, max_width: float) -> Image:
-    figure = plot_lead_vs_spread(payload)
+def _chart_image(
+    payload: dict[str, Any],
+    *,
+    max_width: float,
+    theme: str = "dark",
+) -> Image:
+    figure = plot_lead_vs_spread(payload, theme=theme)
     buffer = io.BytesIO()
     figure.savefig(
         buffer,
@@ -99,6 +104,7 @@ def build_case_study_pdf(
     seed_matrix: pd.DataFrame | None = None,
     stability: dict[str, Any] | None = None,
     metric: str | None = None,
+    theme: str = "dark",
 ) -> bytes:
     """Return PDF bytes for the case-study tables + lead-vs-spread chart."""
     buffer = io.BytesIO()
@@ -182,7 +188,9 @@ def build_case_study_pdf(
         )
     )
     if lead_vs_spread.get("labels"):
-        story.append(_chart_image(lead_vs_spread, max_width=24 * cm))
+        story.append(
+            _chart_image(lead_vs_spread, max_width=24 * cm, theme=theme)
+        )
     else:
         story.append(Paragraph("No chart data for this experiment.", body_style))
 

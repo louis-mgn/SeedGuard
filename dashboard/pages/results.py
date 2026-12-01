@@ -143,9 +143,9 @@ stable_col.metric("Stable", stable, border=True, help="Stability needs 2 or more
 st.divider()
 st.header("Case study charts")
 st.caption(
-    "Paste metric → claimed lead over a baseline for the paired dark chart "
+    "Paste metric → claimed lead over a baseline for the paired chart "
     '(e.g. `{"mse": 0.05, "r2": 0.02}`). Leave empty to pair mean vs seed '
-    "spread on the same chart."
+    "spread on the same chart. Use Chart theme to switch dark / light."
 )
 leads_text = st.text_area("Baseline leads (JSON object)", value="")
 leads: dict[str, float] | None = None
@@ -159,47 +159,66 @@ if leads_text.strip():
         st.error(f"Invalid leads JSON: {error}")
         st.stop()
 
+chart_theme_label = st.radio(
+    "Chart theme",
+    options=["Dark", "Light"],
+    horizontal=True,
+    index=0,
+    key="case_chart_theme",
+    help="Applies to the paired lead-vs-spread chart (and the PDF chart).",
+)
+chart_theme = chart_theme_label.lower()
+
 try:
     stats = api.experiment_stats(experiment_id, leads=leads)
 except RuntimeError as error:
     st.error(str(error))
     st.stop()
 
-# Drop any PDF built for a previous experiment / leads selection.
-pdf_key = f"case_pdf:{experiment_id}:{leads_text.strip()}:{metric}"
+# Drop any PDF built for a previous experiment / leads / theme selection.
+pdf_key = f"case_pdf:{experiment_id}:{leads_text.strip()}:{metric}:{chart_theme}"
 if st.session_state.get("case_pdf_key") != pdf_key:
     st.session_state.pop("case_pdf", None)
     st.session_state["case_pdf_key"] = pdf_key
 
 graphs.show_case_table(stats["case_table"])
-graphs.show_lead_vs_spread(stats["lead_vs_spread"])
+graphs.show_lead_vs_spread(stats["lead_vs_spread"], theme=chart_theme)
 
 st.divider()
 st.subheader("Export")
-st.caption(
-    "Click Export PDF to build the file (seed matrix, case table, and chart). "
-    "Nothing is generated until you click."
-)
-if st.button("Export PDF", type="primary"):
-    with st.spinner("Building PDF…"):
-        st.session_state["case_pdf"] = {
-            "name": f"seedguard-case-study-{experiment_id[:8]}.pdf",
-            "bytes": build_case_study_pdf(
-                experiment_id=experiment_id,
-                status=result.status,
-                case_table=stats["case_table"],
-                lead_vs_spread=stats["lead_vs_spread"],
-                seed_matrix=matrix,
-                stability=summary,
-                metric=metric,
-            ),
-        }
-
 pdf = st.session_state.get("case_pdf")
-if pdf:
+# Single clear flow: Export until ready, then Download only (Export returns
+# when experiment / leads / metric / theme change and invalidate the PDF).
+if not pdf:
+    st.caption(
+        "Click Export PDF to build the file (seed matrix, case table, and chart). "
+        "Nothing is generated until you click."
+    )
+    if st.button("Export PDF", type="primary"):
+        with st.spinner("Building PDF…"):
+            st.session_state["case_pdf"] = {
+                "name": f"seedguard-case-study-{experiment_id[:8]}.pdf",
+                "bytes": build_case_study_pdf(
+                    experiment_id=experiment_id,
+                    status=result.status,
+                    case_table=stats["case_table"],
+                    lead_vs_spread=stats["lead_vs_spread"],
+                    seed_matrix=matrix,
+                    stability=summary,
+                    metric=metric,
+                    theme=chart_theme,
+                ),
+            }
+        st.rerun()
+else:
+    st.caption(
+        "PDF ready. Download below. Change leads, metric, or chart theme to "
+        "invalidate and show Export again."
+    )
     st.download_button(
         "Download PDF",
         data=pdf["bytes"],
         file_name=pdf["name"],
         mime="application/pdf",
+        type="primary",
     )

@@ -6,20 +6,71 @@ must not recompute mean, spread, or series alignment.
 
 from __future__ import annotations
 
-from typing import Any
+from dataclasses import dataclass
+from typing import Any, Literal
 
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 import streamlit as st
 
-# ECR case-study palette (dark charcoal board).
-CHARCOAL = "#1a2224"
-PANEL = "#1e292a"
-TEAL = "#3dbeb3"
-ORANGE = "#f0a04b"
-INK = "#e8eef0"
-MUTED = "#9aa7ab"
+ChartThemeName = Literal["dark", "light"]
+
+
+@dataclass(frozen=True)
+class ChartTheme:
+    """Colors for the case-study paired-bar chart."""
+
+    name: ChartThemeName
+    figure: str
+    panel: str
+    lead: str
+    spread: str
+    ink: str
+    muted: str
+
+
+# Dark: charcoal board with teal / amber paired bars (case-study look).
+DARK = ChartTheme(
+    name="dark",
+    figure="#141c1e",
+    panel="#1a2426",
+    lead="#2ec4b6",
+    spread="#e89c3f",
+    ink="#eef4f5",
+    muted="#8f9ea3",
+)
+
+# Light: cool paper board; deeper teal / amber so bars stay readable.
+LIGHT = ChartTheme(
+    name="light",
+    figure="#f3f6f7",
+    panel="#ffffff",
+    lead="#0f766e",
+    spread="#c2410c",
+    ink="#142022",
+    muted="#5b6b70",
+)
+
+THEMES: dict[str, ChartTheme] = {"dark": DARK, "light": LIGHT}
+
+# Back-compat aliases used by older imports / captions.
+CHARCOAL = DARK.figure
+PANEL = DARK.panel
+TEAL = DARK.lead
+ORANGE = DARK.spread
+INK = DARK.ink
+MUTED = DARK.muted
+
+
+def resolve_theme(theme: ChartThemeName | ChartTheme | str | None = None) -> ChartTheme:
+    """Return a chart theme; default dark (case-study board)."""
+    if isinstance(theme, ChartTheme):
+        return theme
+    if theme is None:
+        return DARK
+    key = str(theme).strip().lower()
+    return THEMES.get(key, DARK)
 
 
 def case_table_dataframe(payload: dict[str, Any]) -> pd.DataFrame:
@@ -56,17 +107,17 @@ def _series_values(series: dict[str, Any], n: int) -> list[float]:
     return values
 
 
-def _style_dark_axes(ax) -> None:
-    ax.set_facecolor(PANEL)
-    ax.tick_params(colors=INK, labelsize=10)
-    ax.xaxis.label.set_color(MUTED)
-    ax.yaxis.label.set_color(INK)
+def _style_axes(ax, theme: ChartTheme) -> None:
+    ax.set_facecolor(theme.panel)
+    ax.tick_params(colors=theme.ink, labelsize=10)
+    ax.xaxis.label.set_color(theme.muted)
+    ax.yaxis.label.set_color(theme.ink)
     for spine in ax.spines.values():
         spine.set_visible(False)
     ax.grid(False)
 
 
-def _annotate_bars(ax, bars, values: list[float], *, color: str = INK) -> None:
+def _annotate_bars(ax, bars, values: list[float], *, color: str) -> None:
     xmax = max(values) if values else 0.0
     pad = max(xmax * 0.02, 1e-4)
     for bar, value in zip(bars, values):
@@ -86,17 +137,18 @@ def _paired_horizontal_bars(
     labels: list[str],
     left: dict[str, Any],
     right: dict[str, Any],
+    theme: ChartTheme,
 ) -> None:
-    """Dark case-study style: two flat grouped bars per metric, legend on top."""
+    """Case-study style: two flat grouped bars per metric, legend on top."""
     n = len(labels)
     left_values = _series_values(left, n)
     right_values = _series_values(right, n)
     y = np.arange(n)
     height = 0.32
 
-    left_color = left.get("color") or TEAL
-    right_color = right.get("color") or ORANGE
-    # After invert_yaxis, smaller offset sits above: teal lead on top, orange below.
+    left_color = left.get("color") or theme.lead
+    right_color = right.get("color") or theme.spread
+    # After invert_yaxis, smaller offset sits above: lead on top, spread below.
     bars_left = ax.barh(
         y - height / 2,
         left_values,
@@ -119,11 +171,11 @@ def _paired_horizontal_bars(
     )
 
     ax.set_yticks(y)
-    ax.set_yticklabels(labels, fontsize=11, color=INK)
+    ax.set_yticklabels(labels, fontsize=11, color=theme.ink)
     ax.invert_yaxis()
-    _style_dark_axes(ax)
-    _annotate_bars(ax, bars_left, left_values)
-    _annotate_bars(ax, bars_right, right_values)
+    _style_axes(ax, theme)
+    _annotate_bars(ax, bars_left, left_values, color=theme.ink)
+    _annotate_bars(ax, bars_right, right_values, color=theme.ink)
 
     xmax = max([*left_values, *right_values, 0.0])
     ax.set_xlim(0, xmax * 1.22 if xmax > 0 else 1.0)
@@ -134,7 +186,7 @@ def _paired_horizontal_bars(
         ncol=2,
         frameon=False,
         fontsize=9,
-        labelcolor=INK,
+        labelcolor=theme.ink,
         handlelength=1.0,
         handleheight=0.9,
         borderaxespad=0.0,
@@ -142,41 +194,51 @@ def _paired_horizontal_bars(
     )
 
 
-def plot_lead_vs_spread(payload: dict[str, Any]):
-    """One combined paired dark chart: lead (or mean) + seed spread.
+def plot_lead_vs_spread(
+    payload: dict[str, Any],
+    theme: ChartThemeName | ChartTheme | str | None = "dark",
+):
+    """One combined paired chart: lead (or mean) + seed spread.
 
     Always a single axes with grouped horizontal bars — never a dual panel.
+    ``theme`` is ``\"dark\"`` or ``\"light\"`` (default dark).
     """
+    colors = resolve_theme(theme)
     labels = list(payload.get("labels") or [])
     series = list(payload.get("series") or [])
     if not labels or len(series) < 2:
-        fig, ax = plt.subplots(figsize=(8, 2), facecolor=CHARCOAL)
-        ax.set_facecolor(PANEL)
+        fig, ax = plt.subplots(figsize=(8, 2), facecolor=colors.figure)
+        ax.set_facecolor(colors.panel)
         ax.set_axis_off()
-        ax.text(0.5, 0.5, "No chart data", ha="center", va="center", color=INK)
+        ax.text(0.5, 0.5, "No chart data", ha="center", va="center", color=colors.ink)
         return fig
 
     primary = dict(series[0])
     spread = dict(
         next((item for item in series if item.get("key") == "spread"), series[1])
     )
-    primary.setdefault("color", TEAL)
-    spread.setdefault("color", ORANGE)
+    # Prefer theme colors over any stale palette baked into the payload.
+    primary["color"] = colors.lead
+    spread["color"] = colors.spread
 
     title = payload.get("title") or "Seed noise next to the gain"
     fig, ax = plt.subplots(
         figsize=(9.5, max(3.6, 0.72 * len(labels) + 1.6)),
-        facecolor=CHARCOAL,
+        facecolor=colors.figure,
     )
-    _paired_horizontal_bars(ax, labels, primary, spread)
-    ax.set_title(title, fontsize=13, color=INK, pad=28, loc="left")
+    _paired_horizontal_bars(ax, labels, primary, spread, colors)
+    ax.set_title(title, fontsize=13, color=colors.ink, pad=28, loc="left")
     fig.tight_layout()
     fig.subplots_adjust(top=0.82)
     return fig
 
 
-def show_lead_vs_spread(payload: dict[str, Any]) -> None:
+def show_lead_vs_spread(
+    payload: dict[str, Any],
+    theme: ChartThemeName | ChartTheme | str | None = "dark",
+) -> None:
     """Render the case-study lead-vs-spread chart in Streamlit."""
+    colors = resolve_theme(theme)
     st.subheader(payload.get("title") or "Seed noise next to the gain")
     if not payload.get("labels"):
         st.info("Need at least one metric with scores to draw the chart.")
@@ -187,12 +249,15 @@ def show_lead_vs_spread(payload: dict[str, Any]) -> None:
         st.info(
             "Paste baseline leads (JSON) above for the case-study comparison "
             "(claimed lead vs seed spread). Without leads, the paired chart "
-            "shows mean vs seed spread on the same dark chart."
+            "shows mean vs seed spread on the same chart."
         )
-    figure = plot_lead_vs_spread(payload)
+    figure = plot_lead_vs_spread(payload, theme=colors)
     st.pyplot(figure, clear_figure=True)
     st.caption(
-        "Teal = claimed lead (ECR over UniCRS / baseline) or mean. Orange = "
-        "seed spread (best − worst). One combined paired chart."
+        f"{'Teal' if colors.name == 'dark' else 'Deep teal'} = claimed lead "
+        "(ECR over UniCRS / baseline) or mean. "
+        f"{'Amber' if colors.name == 'dark' else 'Burnt orange'} = seed spread "
+        "(best − worst). One combined paired chart "
+        f"({colors.name} theme)."
     )
     plt.close(figure)
