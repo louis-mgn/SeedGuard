@@ -1,5 +1,29 @@
 /* Styling Streamlit's theme can't do. Loaded on every page by app.py. */
 
+/*
+ * Surface tokens shared with dashboard/graphs.py ChartTheme.
+ * Hex fallbacks match Streamlit light/dark backgroundColor (and config.toml).
+ * Live page prefers Streamlit's --st-background-color when present.
+ */
+:root {
+  --sg-bg-light: #ffffff;
+  --sg-bg-dark: #0e1117;
+  --sg-secondary-light: #f0f2f6;
+  --sg-secondary-dark: #262730;
+  --sg-text-light: #31333f;
+  --sg-text-dark: #fafafa;
+  --sg-muted-light: #5c5e6a;
+  --sg-muted-dark: #a3a8b4;
+  --sg-lead-light: #0f766e;
+  --sg-lead-dark: #2ec4b6;
+  --sg-spread-light: #c2410c;
+  --sg-spread-dark: #e89c3f;
+
+  --sg-chart-bg: var(--st-background-color, var(--sg-bg-light));
+  --sg-chart-panel: var(--st-background-color, var(--sg-bg-light));
+  --sg-chart-ink: var(--st-text-color, var(--sg-text-light));
+}
+
 /* Red cancel button: the button created with key="cancel" */
 .st-key-cancel button {
     background: #dc2626;

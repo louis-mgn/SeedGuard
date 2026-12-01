@@ -1,3 +1,15 @@
 [theme]
 # Every element with tag color primary will have this color
 primaryColor = "#16a34a"
+
+# Explicit light/dark surfaces — keep in sync with dashboard/assets/style.css
+# (--sg-bg-*, --sg-text-*) and dashboard/graphs.py ChartTheme figure/panel/ink.
+[theme.light]
+backgroundColor = "#ffffff"
+secondaryBackgroundColor = "#f0f2f6"
+textColor = "#31333f"
+
+[theme.dark]
+backgroundColor = "#0e1117"
+secondaryBackgroundColor = "#262730"
+textColor = "#fafafa"

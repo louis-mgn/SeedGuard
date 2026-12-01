@@ -30,26 +30,28 @@ class ChartTheme:
     muted: str
 
 
-# Dark: charcoal board with teal / amber paired bars (case-study look).
+# Facecolors match Streamlit / style.css page surfaces (not a separate
+# matplotlib gray). Keep in sync with:
+#   style.css --sg-bg-* / --sg-text-* / --sg-lead-* / --sg-spread-*
+#   .streamlit/config.toml [theme.light] / [theme.dark]
 DARK = ChartTheme(
     name="dark",
-    figure="#141c1e",
-    panel="#1a2426",
-    lead="#2ec4b6",
-    spread="#e89c3f",
-    ink="#eef4f5",
-    muted="#8f9ea3",
+    figure="#0e1117",  # --sg-bg-dark / theme.dark.backgroundColor
+    panel="#0e1117",  # same as page so axes don't paint a gray inset
+    lead="#2ec4b6",  # --sg-lead-dark
+    spread="#e89c3f",  # --sg-spread-dark
+    ink="#fafafa",  # --sg-text-dark / theme.dark.textColor
+    muted="#a3a8b4",  # --sg-muted-dark
 )
 
-# Light: cool paper board; deeper teal / amber so bars stay readable.
 LIGHT = ChartTheme(
     name="light",
-    figure="#f3f6f7",
-    panel="#ffffff",
-    lead="#0f766e",
-    spread="#c2410c",
-    ink="#142022",
-    muted="#5b6b70",
+    figure="#ffffff",  # --sg-bg-light / theme.light.backgroundColor
+    panel="#ffffff",  # same as page so axes don't paint a gray inset
+    lead="#0f766e",  # --sg-lead-light
+    spread="#c2410c",  # --sg-spread-light
+    ink="#31333f",  # --sg-text-light / theme.light.textColor
+    muted="#5c5e6a",  # --sg-muted-light
 )
 
 THEMES: dict[str, ChartTheme] = {"dark": DARK, "light": LIGHT}
