@@ -159,13 +159,15 @@ def get_experiment(connection: Any, experiment_id: str) -> dict[str, Any] | None
 
 
 def list_experiments(connection: Any) -> list[dict[str, Any]]:
-    """Newest-first id/status/created_at list (no job blobs)."""
+    """Newest-first id/status/created_at/adapter/backbone list (no job blobs)."""
     with connection.cursor() as cursor:
         cursor.execute(
             """
-            SELECT experiment_id::text, status, created_at
-            FROM experiments
-            ORDER BY created_at DESC NULLS LAST
+            SELECT e.experiment_id::text, e.status, e.created_at,
+                   s.adapter_name, s.backbone_name
+            FROM experiments e
+            JOIN specs s USING (spec_id)
+            ORDER BY e.created_at DESC NULLS LAST
             """
         )
         return [
@@ -173,8 +175,10 @@ def list_experiments(connection: Any) -> list[dict[str, Any]]:
                 "experiment_id": exp_id,
                 "status": status,
                 "created_at": created_at.isoformat() if created_at else None,
+                "adapter": adapter_name,
+                "backbone": backbone_name,
             }
-            for exp_id, status, created_at in cursor.fetchall()
+            for exp_id, status, created_at, adapter_name, backbone_name in cursor.fetchall()
         ]
 
 
