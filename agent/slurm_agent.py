@@ -15,6 +15,7 @@ from src.scheduler.backends.base import ExperimentCancelled, ShouldStop
 from src.scheduler.backends.process import LocalProcessBackend
 from src.scheduler.backends.slurm import SlurmBackend
 from src.scheduler.experiment import run_experiment
+from src.spec.checkpoints import from_glob
 from src.spec.schema import Spec
 
 
@@ -121,12 +122,11 @@ class ApiClient:
             time.sleep(min(2**attempt, 60))
 
 
-def parse_image_map(values: list[str]) -> dict[str, str]:
-    """Parse repeated ``--image dummy=/path/dummy.sif`` flags into ``{adapter: sif}``."""
+def parse_image_map(values: list[str], flag: str = "--image") -> dict[str, str]:
     mapping: dict[str, str] = {}
     for raw in values:
         if "=" not in raw:
-            raise ValueError(f"--image must look like name=path, got {raw!r}")
+            raise ValueError(f"{flag} must look like name=path, got {raw!r}")
         name, path = raw.split("=", 1)
         mapping[name.strip()] = path.strip()
     return mapping
@@ -196,6 +196,7 @@ class SlurmAgent:
         workdir: Path,
         project_dir: Path,
         image_map: dict[str, str],
+        checkpoint_globs: dict[str, str] | None = None,
         poll_seconds: int = 15,
         heartbeat_seconds: float = 60,
         max_parallel: int = 0,
@@ -207,6 +208,7 @@ class SlurmAgent:
         self.workdir = workdir
         self.project_dir = project_dir
         self.image_map = image_map
+        self.checkpoint_globs = checkpoint_globs or {}
         self.poll_seconds = poll_seconds
         self.heartbeat_seconds = (
             heartbeat_seconds  # must stay well under the 15 min lease
@@ -219,7 +221,14 @@ class SlurmAgent:
         return self.api.request(
             "POST",
             "/agent/experiments/lease",
-            {"agent_id": self.agent_id, "adapters": self.adapters},
+            {
+                "agent_id": self.agent_id,
+                "adapters": self.adapters,
+                "checkpoints": {
+                    adapter: from_glob(pattern)
+                    for adapter, pattern in self.checkpoint_globs.items()
+                },
+            },
         )
 
     def run_one(self, lease: dict[str, Any]) -> dict[str, Any] | None:
@@ -383,6 +392,12 @@ def main(argv: list[str] | None = None) -> int:
         default=[],
         help="Adapter image map, e.g. --image dummy=/path/dummy.sif (repeatable)",
     )
+    _ = parser.add_argument(
+        "--checkpoints",
+        action="append",
+        default=[],
+        help="Checkpoint layout glob, e.g. --checkpoints 'ecr=~/ecr/runs/*/save'",
+    )
     _ = parser.add_argument("--workdir", default="artifacts/agent-runs")
     _ = parser.add_argument(
         "--project-dir",
@@ -426,6 +441,7 @@ def main(argv: list[str] | None = None) -> int:
         workdir=Path(args.workdir),
         project_dir=Path(args.project_dir).resolve() if args.project_dir else None,
         image_map=image_map,
+        checkpoint_globs=parse_image_map(args.checkpoints, "--checkpoints"),
         poll_seconds=args.poll_seconds,
         heartbeat_seconds=args.heartbeat_seconds,
         max_parallel=args.max_parallel,
