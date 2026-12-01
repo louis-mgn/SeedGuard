@@ -36,3 +36,14 @@
     border-color: #b91c1c;
     color: white;
 }
+
+/* Mode toggle lives at the bottom of the left sidebar (see theme_ui.py). */
+[data-testid="stSidebarUserContent"] {
+    display: flex;
+    flex-direction: column;
+    min-height: 100%;
+}
+
+.st-key-app-theme-toggle {
+    margin-top: auto !important;
+}
