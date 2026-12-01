@@ -1,3 +1,4 @@
+import os
 import shlex
 import tempfile
 import unittest
@@ -7,10 +8,11 @@ from src.scheduler.backends.slurm import SlurmBackend
 
 
 class SbatchScriptTests(unittest.TestCase):
-    def script(self, **kwargs) -> str:
-        tmp = Path(tempfile.mkdtemp())
-        run_dir = tmp / "jobs"
-        run_dir.mkdir()
+    def script(self, workdir_override=None, **kwargs) -> str:
+        tmp = Path(workdir_override) if workdir_override else Path(tempfile.mkdtemp())
+        tmp.mkdir(parents=True, exist_ok=True)
+        run_dir = (tmp / "jobs").resolve()
+        run_dir.mkdir(exist_ok=True)
         backend = SlurmBackend(workdir=tmp, sif="/images/ecr.sif", **kwargs)
         backend._sh = lambda *a, **k: type(
             "R", (), {"returncode": 0, "stdout": "1", "stderr": ""}
@@ -35,3 +37,14 @@ class SbatchScriptTests(unittest.TestCase):
         self.assertIn(f"--bind {shlex.quote(f'{checkout}:{checkout}')}", script)
         self.assertIn(f"export PYTHONPATH={shlex.quote(str(checkout))}", script)
         self.assertIn(f"--pwd {shlex.quote(str(checkout))}", script)
+
+    def test_relative_workdir_becomes_absolute(self):
+        here = Path.cwd()
+        sandbox = Path(tempfile.mkdtemp())
+        os.chdir(sandbox)
+        try:
+            script = self.script(workdir_override="rel-workdir")
+        finally:
+            os.chdir(here)
+        self.assertIn(str((sandbox / "rel-workdir").resolve()), script)
+        self.assertNotIn(" rel-workdir", script)

@@ -54,8 +54,8 @@ class SlurmBackend:
         experiment_id: str = "exp",
         should_stop: ShouldStop | None = None,
     ):
-        self.workdir = Path(workdir)  # shared FS for scripts, logs, seedN.json
-        self.project_dir = Path(project_dir) if project_dir else None
+        self.workdir = Path(workdir).resolve()  # absolute: the script cds elsewhere
+        self.project_dir = Path(project_dir).resolve() if project_dir else None
         self.sif = sif  # singularity image that contains the runner + adapter deps
         self.sbatch_args = list(
             sbatch_args or ["--gres=gpu:1", "--mem=8G", "--time=01:00:00"]
