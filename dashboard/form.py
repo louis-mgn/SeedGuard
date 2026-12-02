@@ -26,7 +26,6 @@ def fill_from_yaml(text: str) -> None:
         "checkpoints": config.get("checkpoints") or [],
         "train_seeds": ", ".join(str(s) for s in seeds.get("train", [])),
         "infer_seeds": ", ".join(str(s) for s in seeds.get("infer", [])),
-        "split_seed": seeds.get("split", 0),
     }
 
     for key, value in fields.items():
@@ -78,13 +77,26 @@ def config_form() -> dict:
             )
 
         st.markdown("**Seeds**")
-        train_col, infer_col, split_col = st.columns(3)
-        st.session_state.setdefault("split_seed", 0)
+
+        # Only infer when mode not train
+        seed_columns = iter(st.columns(2 if values["mode"] == "train" else 1))
 
         if values["mode"] == "train":
-            values["train_seeds"] = train_col.text_input("Train", key="train_seeds")
-        values["infer_seeds"] = infer_col.text_input("Infer", key="infer_seeds")
-        values["split_seed"] = split_col.number_input("Split", step=1, key="split_seed")
+            values["train_seeds"] = next(seed_columns).text_input(
+                "Train", key="train_seeds"
+            )
+
+        # This is kinda shitty and depends on a specific field of the manifest, should probably make a better check eventually
+        infer_matters = bool(manifest["stochastic_sources"]["infer"])
+
+        if not infer_matters:
+            st.session_state["infer_seeds"] = ""
+        values["infer_seeds"] = next(seed_columns).text_input(
+            "Infer",
+            key="infer_seeds",
+            disabled=not infer_matters,
+            placeholder="0",
+        )
 
         st.markdown("**Hyperparameters** (empty = adapter default)")
         values["hyperparameters"] = {}
@@ -105,10 +117,8 @@ def build_config(values: dict) -> dict:
         if text.strip()
     }
 
-    seeds = {
-        "infer": json.loads(f"[{values['infer_seeds']}]"),
-        "split": int(values["split_seed"]),
-    }
+    # An empty infer box means seed 0
+    seeds = {"infer": json.loads(f"[{values['infer_seeds'] or 0}]")}
 
     config = {
         "adapter": values["adapter"],
