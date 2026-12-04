@@ -16,7 +16,7 @@ class Seeds(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     train: list[int] = Field(default_factory=list)
-    infer: list[int] = Field(min_length=1)
+    infer: list[int] = Field(default_factory=lambda: [0], min_length=1)
     split: int = 0  # one fixed split by default; a list could come later
 
     @field_validator("train", "infer")
