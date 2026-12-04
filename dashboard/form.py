@@ -118,7 +118,7 @@ def build_config(values: dict) -> dict:
     }
 
     # An empty infer box means seed 0
-    seeds = {"infer": json.loads(f"[{values['infer_seeds'] or 0}]")}
+    seeds = {"infer": json.loads(f"[{values['infer_seeds'].strip() or 0}]")}
 
     config = {
         "adapter": values["adapter"],
