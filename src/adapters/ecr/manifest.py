@@ -10,7 +10,11 @@ MANIFEST = Manifest(
         "ecr": {
             "library_model": "ecr",
             # Spec hyperparameters the API/agent may accept for this adapter.
-            "allowed_params": ["num_train_epochs", "max_train_steps", "context_mask"],
+            "allowed_params": {
+                "num_train_epochs": 5,
+                "max_train_steps": None,
+                "context_mask": False,
+            },
         },
     },
     valid_metrics=tuple(
@@ -24,7 +28,12 @@ MANIFEST = Manifest(
         "train": ["init of new prompt parameters", "data order", "GPU non-determinism"],
         "infer": [],
     },
-    resources={"gpus": 1, "mem": "48G", "time": "08:00:00"},
+    resources={
+        "gpus": 1,
+        "mem": "48G",
+        "time": "08:00:00",
+        "time_evaluate": "01:00:00",
+    },
     stopping={
         "min_seeds": 3,
         "max_seeds": 5,

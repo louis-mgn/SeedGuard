@@ -24,7 +24,7 @@ from src.spec.schema import Spec
 @dataclass(frozen=True)  # is read-only after implementation
 class Manifest:
     name: str
-    backbones: dict  # {"BPR": {"library_model": "BPR", "allowed_params": ["embedding_size", ...]}}
+    backbones: dict  # {"BPR": {"library_model": "BPR", "allowed_params": {"embedding_size": 64, ...}}}
     valid_metrics: tuple
     stochastic_sources: dict  # {"split": [...], "train": [...], "infer": [...]}
     # Default Slurm request per seed job, e.g. {"gpus": 1, "mem": "48G", "time": "08:00:00"}.
@@ -48,7 +48,7 @@ class Manifest:
         if unknown:
             raise ValueError(
                 f"Hyperparameters {unknown} not allowed for backbone "
-                f"{spec.backbone!r}. Allowed: {allowed}"
+                f"{spec.backbone!r}. Allowed: {list(allowed)}"
             )
         bad = [m for m in spec.metrics if m not in self.valid_metrics]
         if bad:

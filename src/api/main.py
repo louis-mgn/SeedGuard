@@ -8,7 +8,7 @@ Mounted alongside the existing sync ``/experiment/run`` routes (see
 ``src/api/main.py``). This module is the *control plane* for Option 2:
 
 Public (no agent token)
-  POST   /experiments              — queue a YAML/JSON experiment (202)
+  POST   /experiments              — queue an experiment
   GET    /experiments              — list recent experiments
   GET    /experiments/{id}         — status, jobs, decisions
   POST   /experiments/{id}/cancel  — set cancel_requested for the agent
@@ -30,10 +30,11 @@ import secrets
 from pathlib import Path
 from typing import Any
 
-import yaml
 from dotenv import load_dotenv
-from fastapi import Header, HTTPException, Response
-from pydantic import BaseModel, Field, ValidationError
+from fastapi import Header, HTTPException, Request, Response
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel, Field
 
 from src.db import connect
 from src.db import experiments
@@ -51,11 +52,23 @@ from src.db.experiments import seed_matrix_jobs
 
 
 app = FastAPI(title="SeedGuard API", version="1.0.0")
+agent_checkpoints: dict[str, list[str]] = {}
 
 ADAPTERS_DIR = Path(__file__).resolve().parents[1] / "adapters"
 _ENV_FILE = Path(__file__).resolve().parents[2] / ".env"
 # Load once at import so local uvicorn picks up .env without shell export.
 _ = load_dotenv(_ENV_FILE)
+
+
+@app.exception_handler(RequestValidationError)
+def invalid_request(request: Request, error: RequestValidationError) -> JSONResponse:
+    problems = [
+        f"- `{'.'.join(str(part) for part in problem['loc'][1:]) or 'config'}`: {problem['msg']}"
+        for problem in error.errors()
+    ]
+    return JSONResponse(
+        status_code=422, content={"detail": "Invalid request:\n" + "\n".join(problems)}
+    )
 
 
 class ExperimentRequest(BaseModel):
@@ -67,18 +80,10 @@ class ExperimentRequest(BaseModel):
     stability_threshold: float = Field(default=0.05, ge=0)
 
 
-class CreateExperimentBody(BaseModel):
-    """YAML text or already-parsed JSON object in ``config``.
-
-    ``stopping`` here overrides a ``stopping:`` block inside the YAML.
-    """
-
-    config: str | dict[str, Any]
-
-
 class LeaseBody(BaseModel):
     agent_id: str = Field(min_length=1)
     adapters: list[str] = Field(default_factory=list)  # empty = any adapter
+    checkpoints: dict[str, list[str]] = Field(default_factory=dict)
 
 
 class HeartbeatBody(BaseModel):
@@ -146,7 +151,8 @@ def get_checkpoints(name: str) -> dict[str, Any]:
         _load_manifest(name)
     except ValueError as error:
         raise HTTPException(status_code=404, detail=str(error)) from error
-    return {"adapter": name, "checkpoints": checkpoints.available(name)}
+    reported = agent_checkpoints.get(name)
+    return {"adapter": name, "checkpoints": reported or checkpoints.available(name)}
 
 
 @app.get("/experiments/{experiment_id}/jobs")
@@ -184,33 +190,6 @@ def _load_manifest(name: str):
     return importlib.import_module(f"src.adapters.{name}.manifest").MANIFEST
 
 
-def _parse_config(raw: str | dict[str, Any]) -> dict[str, Any]:
-    """Normalize client payloads into a plain Spec dict.
-
-    Accepts a YAML string or a dict. PowerShell ``ConvertTo-Json`` sometimes
-    wraps ``Get-Content`` as an object with ``value`` / ``PS*`` keys — unwrap that.
-    """
-    if isinstance(raw, dict):
-        # PowerShell ConvertTo-Json sometimes wraps a file as an object with PS* keys.
-        if "adapter" not in raw and "value" in raw and isinstance(raw["value"], str):
-            loaded = yaml.safe_load(raw["value"])
-        else:
-            loaded = {
-                key: value
-                for key, value in raw.items()
-                if not str(key).startswith("PS") and key not in {"value", "ReadCount"}
-            }
-            if "adapter" not in loaded and isinstance(raw.get("value"), str):
-                loaded = yaml.safe_load(raw["value"])
-        if not isinstance(loaded, dict):
-            raise ValueError("config must be a YAML/JSON object")
-        return loaded
-    loaded = yaml.safe_load(raw)
-    if not isinstance(loaded, dict):
-        raise ValueError("config must be a YAML/JSON object")
-    return loaded
-
-
 def require_agent_token(
     authorization: str | None = Header(default=None),
 ) -> None:
@@ -229,23 +208,12 @@ def require_agent_token(
 
 
 @app.post("/experiments", status_code=202)
-def create_experiment(body: CreateExperimentBody) -> dict[str, Any]:
+def create_experiment(spec: Spec) -> dict[str, Any]:
     """Queue an experiment for the cluster agent (does not train inline)."""
     try:
-        # TODO remove later when made into a form
-        config = _parse_config(body.config)
-        parsed = Spec.model_validate(config)
-        manifest = _load_manifest(parsed.adapter)
-        manifest.validate_spec(parsed)
-    except ValidationError as error:
-        problems = [
-            f"- `{'.'.join(str(part) for part in problem['loc']) or 'config'}`: {problem['msg']}"
-            for problem in error.errors()
-        ]
-        raise HTTPException(
-            status_code=422, detail="Invalid config:\n" + "\n".join(problems)
-        ) from error
-    except (ValueError, yaml.YAMLError) as error:
+        manifest = _load_manifest(spec.adapter)
+        manifest.validate_spec(spec)
+    except ValueError as error:
         raise HTTPException(
             status_code=422, detail=f"Invalid config: {error}"
         ) from error
@@ -254,7 +222,7 @@ def create_experiment(body: CreateExperimentBody) -> dict[str, Any]:
         with connect() as connection:
             created = experiments.create_experiment(
                 connection,
-                config,
+                spec.model_dump(exclude_unset=True),
                 stopping=manifest.stopping,
                 resources=manifest.resources,
             )
@@ -283,7 +251,12 @@ def get_experiment(experiment_id: str) -> dict[str, Any]:
             raise HTTPException(status_code=404, detail="Experiment not found.")
         decisions = experiments.get_decisions(connection, experiment_id)
         jobs = experiments.list_experiment_jobs(connection, experiment_id)
-    summary = ExperimentResult.from_detail({**detail, "jobs": jobs}).as_dict()
+
+    seeds = detail["spec"]["seeds"].get("train") or detail["spec"]["checkpoints"]
+    total = min((detail["stopping"] or {}).get("max_seeds") or len(seeds), len(seeds))
+    summary = ExperimentResult.from_detail(
+        {**detail, "jobs": jobs, "progress": {"total": total}}
+    ).as_dict()
     return {**detail, **summary, "decisions": decisions, "jobs": jobs}
 
 
@@ -310,6 +283,7 @@ def agent_lease(
 ):
     """Claim the oldest matching queued experiment, or 204 if the queue is empty."""
     require_agent_token(authorization)
+    agent_checkpoints.update(body.checkpoints)
     with connect() as connection:
         leased = experiments.lease_experiment(
             connection, agent_id=body.agent_id, adapters=body.adapters
@@ -322,7 +296,11 @@ def agent_lease(
         defaults = _load_manifest(leased["adapter"]).resources
     except ValueError:
         defaults = {}
-    leased["resources"] = {**defaults, **(leased.get("resources") or {})}
+    resources = {**defaults, **(leased.get("resources") or {})}
+    evaluate_time = resources.pop("time_evaluate", None)
+    if evaluate_time and (leased.get("spec") or {}).get("mode") == "evaluate":
+        resources["time"] = evaluate_time
+    leased["resources"] = resources
     return leased
 
 

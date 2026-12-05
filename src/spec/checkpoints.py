@@ -1,3 +1,6 @@
+from __future__ import annotations
+
+import glob
 import os
 from pathlib import Path
 
@@ -11,3 +14,8 @@ ROOT = Path(
 def available(adapter: str) -> list[str]:
     root = ROOT / adapter
     return sorted(p.name for p in root.iterdir()) if root.is_dir() else []
+
+
+def from_glob(pattern: str) -> list[str]:
+    expanded = os.path.expandvars(os.path.expanduser(pattern))
+    return sorted({Path(hit).parent.name for hit in glob.glob(expanded)})

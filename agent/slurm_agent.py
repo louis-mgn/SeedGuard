@@ -1,18 +1,3 @@
-"""Option 2 agent: lease whole experiments, run decide() + a backend, post results.
-
-Role in the architecture
-------------------------
-Azure hosts the API + Postgres (control plane). This process runs on a laptop
-or AI-Lab *login node* (execution plane). It never trains models itself; it:
-
-1. Leases one queued experiment from the API (Bearer token).
-2. Builds a backend (local subprocess or Slurm + Singularity).
-3. Calls ``run_experiment`` which loops ``decide()`` → ``backend.run_batch``.
-4. Posts each seed result, each decision, heartbeats, then ``complete``.
-
-Does not import adapters. Leaves ``agent/slurm_agent.py`` (ECR-specific) unchanged.
-"""
-
 from __future__ import annotations
 
 import argparse
@@ -30,6 +15,7 @@ from src.scheduler.backends.base import ExperimentCancelled, ShouldStop
 from src.scheduler.backends.process import LocalProcessBackend
 from src.scheduler.backends.slurm import SlurmBackend
 from src.scheduler.experiment import run_experiment
+from src.spec.checkpoints import from_glob
 from src.spec.schema import Spec
 
 
@@ -92,10 +78,11 @@ class LeaseKeeper(threading.Thread):
 class ApiClient:
     """Thin HTTP client for Option 2 agent routes (Bearer auth, JSON bodies)."""
 
-    def __init__(self, base_url: str, token: str, timeout: int = 60):
+    def __init__(self, base_url: str, token: str, timeout: int = 60, retries: int = 10):
         self.base_url = base_url.rstrip("/")
         self.token = token
         self.timeout = timeout
+        self.retries = retries
 
     def request(
         self,
@@ -103,32 +90,43 @@ class ApiClient:
         path: str,
         payload: dict[str, Any] | None = None,
     ) -> dict[str, Any] | None:
-        """Call ``base_url + path``. Returns ``None`` on HTTP 204 (empty lease queue)."""
+        """Call ``base_url + path``. Returns ``None`` on HTTP 204 (empty lease queue).
+
+        Connection errors and 5xx responses are retried with exponential backoff.
+        """
         url = f"{self.base_url}{path}"
         data = json.dumps(payload).encode() if payload is not None else None
         req = urllib.request.Request(url, data=data, method=method)
         req.add_header("Authorization", f"Bearer {self.token}")
         if data is not None:
             req.add_header("Content-Type", "application/json")
-        try:
-            with urllib.request.urlopen(req, timeout=self.timeout) as response:
-                if response.status == 204:
+        for attempt in range(1, self.retries + 1):
+            try:
+                with urllib.request.urlopen(req, timeout=self.timeout) as response:
+                    if response.status == 204:
+                        return None
+                    body = response.read()
+                    return json.loads(body) if body else {}
+            except urllib.error.HTTPError as error:
+                if error.code == 204:
                     return None
-                body = response.read()
-                return json.loads(body) if body else {}
-        except urllib.error.HTTPError as error:
-            if error.code == 204:
-                return None
-            detail = error.read().decode("utf-8", errors="replace")
-            raise RuntimeError(f"{method} {url} -> {error.code}: {detail}") from error
+                detail = error.read().decode("utf-8", errors="replace")
+                if error.code < 500 or attempt == self.retries:
+                    raise RuntimeError(
+                        f"{method} {url} -> {error.code}: {detail}"
+                    ) from error
+            except OSError:
+                if attempt == self.retries:
+                    raise
+            log(f"{method} {path} failed (attempt {attempt}), retrying")
+            time.sleep(min(2**attempt, 60))
 
 
-def parse_image_map(values: list[str]) -> dict[str, str]:
-    """Parse repeated ``--image dummy=/path/dummy.sif`` flags into ``{adapter: sif}``."""
+def parse_image_map(values: list[str], flag: str = "--image") -> dict[str, str]:
     mapping: dict[str, str] = {}
     for raw in values:
         if "=" not in raw:
-            raise ValueError(f"--image must look like name=path, got {raw!r}")
+            raise ValueError(f"{flag} must look like name=path, got {raw!r}")
         name, path = raw.split("=", 1)
         mapping[name.strip()] = path.strip()
     return mapping
@@ -177,8 +175,8 @@ def build_backend(
         project_dir=project_dir,
         sif=sif,
         sbatch_args=sbatch_args,
-        binds=[f"{project_dir}:{project_dir}"],
-        env={"PYTHONPATH": str(project_dir)},
+        binds=[f"{project_dir}:{project_dir}"] if project_dir else [],
+        env={"PYTHONPATH": str(project_dir)} if project_dir else {},
         experiment_id=experiment_id,
         should_stop=should_stop,
         max_parallel=max_parallel,
@@ -198,6 +196,7 @@ class SlurmAgent:
         workdir: Path,
         project_dir: Path,
         image_map: dict[str, str],
+        checkpoint_globs: dict[str, str] | None = None,
         poll_seconds: int = 15,
         heartbeat_seconds: float = 60,
         max_parallel: int = 0,
@@ -209,6 +208,7 @@ class SlurmAgent:
         self.workdir = workdir
         self.project_dir = project_dir
         self.image_map = image_map
+        self.checkpoint_globs = checkpoint_globs or {}
         self.poll_seconds = poll_seconds
         self.heartbeat_seconds = (
             heartbeat_seconds  # must stay well under the 15 min lease
@@ -221,7 +221,14 @@ class SlurmAgent:
         return self.api.request(
             "POST",
             "/agent/experiments/lease",
-            {"agent_id": self.agent_id, "adapters": self.adapters},
+            {
+                "agent_id": self.agent_id,
+                "adapters": self.adapters,
+                "checkpoints": {
+                    adapter: from_glob(pattern)
+                    for adapter, pattern in self.checkpoint_globs.items()
+                },
+            },
         )
 
     def run_one(self, lease: dict[str, Any]) -> dict[str, Any] | None:
@@ -249,17 +256,26 @@ class SlurmAgent:
         keeper = LeaseKeeper(
             self.api, experiment_id, self.agent_id, self.heartbeat_seconds
         )
-        backend = build_backend(
-            self.backend_kind,
-            workdir=exp_dir,
-            project_dir=self.project_dir,
-            image_map=self.image_map,
-            adapter=spec.adapter,
-            experiment_id=experiment_id,
-            resources=resources,
-            should_stop=keeper.cancelled.is_set,
-            max_parallel=self.max_parallel,
-        )
+        try:
+            backend = build_backend(
+                self.backend_kind,
+                workdir=exp_dir,
+                project_dir=self.project_dir,
+                image_map=self.image_map,
+                adapter=spec.adapter,
+                experiment_id=experiment_id,
+                resources=resources,
+                should_stop=keeper.cancelled.is_set,
+                max_parallel=self.max_parallel,
+            )
+        except Exception as error:
+            log(f"{experiment_id} -> failed ({error})")
+            _ = self.api.request(
+                "POST",
+                f"/agent/experiments/{experiment_id}/complete",
+                {"status": "failed", "stop_info": {"reason": str(error)}},
+            )
+            return None
 
         def on_seed_done(seed: int, result: dict[str, Any]) -> None:
             # Persist each seed as soon as it finishes (not only at the end).
@@ -329,7 +345,14 @@ class SlurmAgent:
     def run(self, *, once: bool = False) -> int:
         """Poll for leases forever, or process at most one if ``once`` is set."""
         while True:
-            lease = self.lease()
+            try:
+                lease = self.lease()
+            except (OSError, RuntimeError) as error:
+                if once:
+                    raise
+                log(f"lease failed ({error})")
+                time.sleep(self.poll_seconds)
+                continue
             if lease is None:
                 if once:
                     log("no experiment to lease")
@@ -369,11 +392,17 @@ def main(argv: list[str] | None = None) -> int:
         default=[],
         help="Adapter image map, e.g. --image dummy=/path/dummy.sif (repeatable)",
     )
+    _ = parser.add_argument(
+        "--checkpoints",
+        action="append",
+        default=[],
+        help="Checkpoint layout glob, e.g. --checkpoints 'ecr=~/ecr/runs/*/save'",
+    )
     _ = parser.add_argument("--workdir", default="artifacts/agent-runs")
     _ = parser.add_argument(
         "--project-dir",
-        default=".",
-        help="SeedGuard checkout path visible to Slurm nodes",
+        default=None,
+        help="SeedGuard checkout visible to Slurm nodes; omit when the image carries the code",
     )
     _ = parser.add_argument("--poll-seconds", type=int, default=15)
     _ = parser.add_argument(
@@ -410,8 +439,9 @@ def main(argv: list[str] | None = None) -> int:
         adapters=[a.strip() for a in args.adapters.split(",") if a.strip()],
         backend_kind=args.backend,
         workdir=Path(args.workdir),
-        project_dir=Path(args.project_dir).resolve(),
+        project_dir=Path(args.project_dir).resolve() if args.project_dir else None,
         image_map=image_map,
+        checkpoint_globs=parse_image_map(args.checkpoints, "--checkpoints"),
         poll_seconds=args.poll_seconds,
         heartbeat_seconds=args.heartbeat_seconds,
         max_parallel=args.max_parallel,

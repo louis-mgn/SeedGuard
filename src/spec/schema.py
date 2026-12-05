@@ -7,7 +7,7 @@ Class Spec to be updated if we change the structure of the YAML input file
 
 from __future__ import annotations
 
-from typing import Literal, Optional
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
@@ -16,7 +16,7 @@ class Seeds(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     train: list[int] = Field(default_factory=list)
-    infer: list[int] = Field(min_length=1)
+    infer: list[int] = Field(default_factory=lambda: [0], min_length=1)
     split: int = 0  # one fixed split by default; a list could come later
 
     @field_validator("train", "infer")
@@ -33,10 +33,9 @@ class Spec(BaseModel):
     adapter: str
     backbone: str
     dataset: str
-    data_path: Optional[str] = None  # only for custom/private data
     mode: Literal["train", "evaluate"] = "train"
     checkpoints: list[str] = Field(default_factory=list)
-    hyperparameters: dict[str, float | int] = Field(default_factory=dict)
+    hyperparameters: dict[str, bool | int | float] = Field(default_factory=dict)
     seeds: Seeds
     metrics: list[str] = Field(min_length=1)
 
