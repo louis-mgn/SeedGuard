@@ -3,7 +3,6 @@ Pure declarations. NEVER import any wrapped library here
 
 Attention : could give for the allowed params, the expected type
 and min/max values and then create a method def resolve_hyperparameters(self, spec) -> dict:
-just a bit like Saad's generated code
 """
 
 from src.adapters.base import Manifest

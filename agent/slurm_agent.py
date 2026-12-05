@@ -11,19 +11,6 @@ or AI-Lab *login node* (execution plane). It never trains models itself; it:
 4. Posts each seed result, each decision, heartbeats, then ``complete``.
 
 Does not import adapters. Leaves ``agent/slurm_agent.py`` (ECR-specific) unchanged.
-
-Examples
---------
-Local dummy smoke::
-
-  poetry run python -m agent.option2_agent ^
-    --api http://127.0.0.1:8000 --token %SEEDGUARD_AGENT_TOKEN% ^
-    --backend local --workdir artifacts/agent-runs --adapters dummy --once
-
-AI-Lab Slurm + singularity::
-
-  python -m agent.option2_agent --api https://... --token ... ^
-    --backend slurm --image dummy=/path/dummy.sif --workdir ~/sg-runs --once
 """
 
 from __future__ import annotations
