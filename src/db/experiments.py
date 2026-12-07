@@ -138,7 +138,7 @@ def get_experiment(connection: Any, experiment_id: str) -> dict[str, Any] | None
     else:
         try:
             stop_info = json.loads(stop_reason)
-        except (TypeError, json.JSONDecodeError):
+        except TypeError, json.JSONDecodeError:
             stop_info = {"reason": stop_reason}
     return {
         "experiment_id": exp_id,

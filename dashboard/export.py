@@ -188,9 +188,7 @@ def build_case_study_pdf(
         )
     )
     if lead_vs_spread.get("labels"):
-        story.append(
-            _chart_image(lead_vs_spread, max_width=24 * cm, theme=theme)
-        )
+        story.append(_chart_image(lead_vs_spread, max_width=24 * cm, theme=theme))
     else:
         story.append(Paragraph("No chart data for this experiment.", body_style))
 
