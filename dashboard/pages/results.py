@@ -1,7 +1,7 @@
 import pandas as pd
 import streamlit as st
 
-from dashboard import api
+from dashboard import api, graphs, pdf_export
 from src.results import ExperimentResult
 
 # Developer mode is kept in the session, so it stays on across reruns until toggled off
@@ -156,3 +156,42 @@ mean_col.metric("Mean", summary.get("mean"), format="%.4f", border=True)
 std_col.metric("Std", summary.get("std"), format="%.4f", border=True)
 spread_col.metric("Spread", summary.get("spread"), format="%.4f", border=True)
 stable_col.metric("Stable", stable, border=True, help="Stability needs 2 or more seeds")
+
+
+# Seed scores, lead-vs-spread chart and PDF export
+st.divider()
+st.header("Case study")
+lead_rows = st.data_editor(
+    pd.DataFrame({"metric": metrics, "lead": float("nan")}),
+    column_config={
+        "metric": "Metric",
+        "lead": st.column_config.NumberColumn(
+            "Lead over baseline",
+            help="Claimed lead over a baseline. Without any, the chart shows mean vs spread.",
+        ),
+    },
+    disabled=["metric"],
+    hide_index=True,
+)
+leads = {row.metric: row.lead for row in lead_rows.itertuples() if pd.notna(row.lead)}
+
+table = graphs.seed_scores_table(result, metrics, leads)
+st.subheader("Seed scores")
+st.dataframe(table, hide_index=True, width="stretch")
+st.caption("Spread = best seed minus worst seed.")
+
+figure = graphs.lead_vs_spread_chart(result, metrics, leads)
+st.subheader("Lead vs seed spread")
+st.pyplot(figure)
+
+# The PDF is only built when the button is clicked
+st.download_button(
+    "Export PDF",
+    lambda: pdf_export.build_pdf(
+        experiment_id, status, matrix, metric, summary, table, figure
+    ),
+    file_name=f"seedguard-case-study-{experiment_id[:8]}.pdf",
+    mime="application/pdf",
+    on_click="ignore",
+    type="primary",
+)
