@@ -1,4 +1,4 @@
-# SeedGuard — Option 2 Team Plan
+# SeedGuard — Team Plan
 
 **Status:** Design agreed · execution not started on `main`
 **Date:** 2026-11-17
@@ -10,7 +10,7 @@
 
 | Choice | Meaning |
 |--------|---------|
-| **Option 2** | Azure hosts the API + DB. A long-running **agent on the cluster login node** leases **whole experiments**, runs the **stopping loop**, and submits Slurm jobs. |
+| **Agent on the cluster** | Azure hosts the API + DB. A long-running **agent on the cluster login node** leases **whole experiments**, runs the **stopping loop**, and submits Slurm jobs. |
 | **Mode A** | Each train seed = one Slurm job. Inside the container: `python -m runner.run` → `load_adapter` → train + evaluate + JSON. The adapter does **not** call `sbatch`. |
 
 **Why:** The Azure API cannot reach university GPU nodes. The cluster *can* call Azure outbound. The agent **pulls** work; nothing connects inward. Slurm only launches a **command**, so the runner must be a CLI (`python -m runner.run`), not an in-process call from Azure.
@@ -62,7 +62,7 @@ singularity exec --nv <adapter.sif> \
 
 ## 4. Mode B (branches today) vs Mode A (target)
 
-| | Current branches (Mode B / hybrid) | Target (Mode A + Option 2) |
+| | Current branches (Mode B / hybrid) | Target (Mode A + agent) |
 |--|-----------------------------------|----------------------------|
 | Who knows Slurm | Adapter and/or API | Agent / SlurmBackend only |
 | Train + eval | Often two jobs + dump upload | One job per train seed |
@@ -70,7 +70,7 @@ singularity exec --nv <adapter.sif> \
 | Stopping | Not wired on cluster path | Agent loop after each batch |
 | Agent | Seed-job transport or ECR-specific | Lease **experiment** + run scheduler |
 
-Do **not** merge `Backend_refactoring` as the final design: useful ideas (thin transport, lease stubs), wrong shape for Option 2 (API-side scoring, no adaptive stopping).
+Do **not** merge `Backend_refactoring` as the final design: useful ideas (thin transport, lease stubs), wrong shape for this design (API-side scoring, no adaptive stopping).
 
 ---
 
@@ -96,10 +96,6 @@ decide(spec, stopping_rule, finished_results)
 ### Inside one training (`on_epoch`) — park for ECR
 
 A callback cannot cross into the container. ECR does not call `on_epoch` today. Skip for now.
-
-### Option 3 (later)
-
-API could own `decide()` and lease seed-jobs. More DB work. Pure `decide()` makes that move cheap later — **do not build Option 3 now.**
 
 ---
 
@@ -169,7 +165,7 @@ flowchart TD
 
 ### Step 0 — Run the five cluster checks
 
-**Proves:** Option 2 is possible on this cluster at all.
+**Proves:** this design is possible on this cluster at all.
 
 Suggested checks (login node):
 
@@ -179,7 +175,7 @@ Suggested checks (login node):
 4. Singularity starts on a GPU node (`srun … singularity exec … python --version`)
 5. Admins allow a long-running process on the login node (tmux / nohup / systemd user)
 
-**If 1 or 5 fails:** Option 2 is blocked — fall back to Option 1 (dashboard + API + scheduler all on the login node).
+**If 1 or 5 fails:** the design is blocked — run everything on the login node (dashboard + API + scheduler all on the login node).
 **If 2–4 fail:** fix cluster assumptions before writing agent code.
 
 ---
@@ -230,7 +226,7 @@ If this fails, the failure names the missing piece (Python version, package, bin
 
 ### Step 4 — Start the agent with only `--image dummy=…` and create a dummy experiment from the API
 
-**Proves:** Full Option 2 path end-to-end **without ECR**.
+**Proves:** Full path end-to-end **without ECR**.
 
 - Agent leases an **experiment** (not a raw ECR script job)
 - Runs `run_experiment` + `SlurmBackend` (stopping via `decide`)
@@ -261,9 +257,9 @@ Do **not** start here. Everything above must already work with dummy.
 | Dummy + metrics + local stopping | Yes | — | Keep; extract Backend interface |
 | Runner CLI | No | — | Step 3 |
 | ECR adapter | No | `feature/ECR_adapter`, `Backend_refactoring` (Mode B) | Step 5 Mode A rewrite |
-| Agent | No | Transport stubs / old ECR agent on branches | Step 4 Option 2 agent |
+| Agent | No | Transport stubs / old ECR agent on branches | Step 4 agent |
 | DB | No | `fix/functional_slice` | Step 1 |
-| Dashboard YAML upload | Sync `/experiment/run` | Results-via-API started | After step 4: async + poll |
+| Dashboard YAML upload | Sync run (since removed) | Results-via-API started | After step 4: async + poll |
 
 ---
 
@@ -273,7 +269,6 @@ Do **not** start here. Everything above must already work with dummy.
 - AUC definition vs paper / ECR batch-averaged AUC
 - Provenance: split hash, `.sif` digest, stage-1 checkpoint hash
 - `on_epoch` early stop
-- Option 3 (scheduler inside API)
 
 ---
 

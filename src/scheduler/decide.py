@@ -1,7 +1,7 @@
 """Pure Case-1 decision: which train seeds to run next, or stop.
 
 Does not start jobs, touch Slurm, or import adapters. Safe to call from the
-agent loop (Option 2) or later from the API (Option 3).
+agent loop or later from the API.
 
 Existing ``stopping.next_batch`` / ``should_stop_sampling`` stay unchanged;
 this module wraps them and counts only **completed** seeds toward min/max.

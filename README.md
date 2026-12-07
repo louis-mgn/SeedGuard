@@ -31,7 +31,7 @@ Results are saved in Azure Postgres, so the database must be set up before you s
 
 Copy `.env.example` → `.env` and set at least `SEEDGUARD_DB_PASSWORD` and `SEEDGUARD_AGENT_TOKEN`.
 
-### Option 2 (recommended): API + agent + dashboard
+### API + agent + dashboard
 
 Three processes. From the repo root on Windows (PowerShell):
 
@@ -70,11 +70,8 @@ API docs: http://127.0.0.1:8000/docs · Dashboard: http://localhost:8501
 
 1. Open **Runner**.
 2. Upload **`tests/dummy_linear.yaml`** (this is the config file to drop in).
-3. Leave **Queue for agent (Option 2)** selected; set stopping if you want.
-4. Click **Queue experiment**. The agent (terminal 2) must be running or status stays `queued`.
-5. Open **Results**, pick the experiment, click **Refresh** if needed.
-
-Legacy **Run now inside the API (sync)** still calls `POST /experiment/run` (no agent). Prefer Option 2 for the real pipeline.
+3. Pick the metrics and click **Run experiment**. The agent (terminal 2) must be running or status stays `queued`.
+4. Open **Results**, pick the experiment, click **Refresh** if needed.
 
 Full architecture and lab notes: [documentation/option2-guide.md](documentation/option2-guide.md).
 
@@ -131,7 +128,7 @@ poetry run python -m unittest tests.test_scheduler -v
 
 ## Dashboard
 
-Two pages: **Runner** (upload YAML → queue or sync run) and **Results** (seed matrix + stability).
+Two pages: **Runner** (upload YAML → queue an experiment) and **Results** (seed matrix + stability).
 
 - Config to upload for dummy: `tests/dummy_linear.yaml`
 - Remaining Azure / Slurm / ECR tests: [documentation/remaining-tests.md](documentation/remaining-tests.md)

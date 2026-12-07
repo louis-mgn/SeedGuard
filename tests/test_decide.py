@@ -1,4 +1,4 @@
-"""Unit tests for the pure Option 2 decide() helper (no API, no Slurm)."""
+"""Unit tests for the pure decide() helper (no API, no Slurm)."""
 
 from __future__ import annotations
 

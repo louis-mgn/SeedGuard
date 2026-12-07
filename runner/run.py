@@ -6,7 +6,7 @@ Singularity (started by SlurmBackend). Locally, LocalProcessBackend starts
 the same CLI as a subprocess.
 
 This file does not loop over train seeds, does not decide stopping, and does
-not talk to the API — those belong to ``run_experiment`` / the Option 2 agent.
+not talk to the API — those belong to ``run_experiment`` / the agent.
 
 Usage:
     - imported:  from runner.run import load_adapter, run_job
