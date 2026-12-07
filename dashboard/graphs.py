@@ -41,7 +41,7 @@ def seed_scores_table(result, metrics, leads):
         row["MEAN"] = mean
         row["SPREAD"] = spread
         if leads:
-            row["LEAD OVER BASELINE"] = leads.get(metric)
+            row["LEAD OVER BASELINE"] = str(leads[metric]) if metric in leads else ""
         rows.append(row)
     return pd.DataFrame(rows)
 
@@ -93,13 +93,12 @@ def lead_vs_spread_chart(result, metrics, leads):
     for spine in axes.spines.values():
         spine.set_visible(False)
     axes.legend(
-        loc="upper left",
-        bbox_to_anchor=(0, 1.14),
+        loc="lower left",
+        bbox_to_anchor=(0, 1.0),
         ncol=2,
         frameon=False,
         labelcolor=TEXT,
     )
-    axes.set_title(title, color=TEXT, loc="left", pad=28)
+    axes.set_title(title, color=TEXT, loc="left", pad=34)
     figure.tight_layout()
-    figure.subplots_adjust(top=0.82)
     return figure
