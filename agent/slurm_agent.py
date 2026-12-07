@@ -279,6 +279,8 @@ class SlurmAgent:
 
         def on_seed_done(seed: int, result: dict[str, Any]) -> None:
             # Persist each seed as soon as it finishes (not only at the end).
+            print(f'call on_seed_done : {result}')
+            #also add agent_id in the api request !! so that i can store it... 
             _ = self.api.request(
                 "POST",
                 f"/agent/experiments/{experiment_id}/jobs",
@@ -365,7 +367,7 @@ class SlurmAgent:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="SeedGuard Option 2 experiment agent")
+    parser = argparse.ArgumentParser(description="SeedGuard agent")
     _ = parser.add_argument("--api", required=True, help="API base URL")
     _ = parser.add_argument(
         "--token",

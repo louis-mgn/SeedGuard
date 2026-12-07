@@ -154,7 +154,7 @@ def get_checkpoints(name: str) -> dict[str, Any]:
     reported = agent_checkpoints.get(name)
     return {"adapter": name, "checkpoints": reported or checkpoints.available(name)}
 
-
+# never called !!! 
 @app.get("/experiments/{experiment_id}/jobs")
 def get_experiment_jobs(experiment_id: str) -> dict[str, Any]:
     """Return the per-training-seed result records for an experiment.
