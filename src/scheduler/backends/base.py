@@ -1,4 +1,4 @@
-"""Scheduler backend contract (Option 2).
+"""Scheduler backend contract.
 
 The experiment loop calls ``run_batch``; backends decide *how* jobs run
 (in-process CLI, Slurm, …). Adapters are never imported here.

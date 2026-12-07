@@ -1,8 +1,6 @@
-# Step 4 — Option 2 agent + dummy (no ECR)
+# Step 4 — agent + dummy (no ECR)
 
 **Proves:** lease experiment → `decide` → run seeds → post results → complete.
-
-Old `agent/slurm_agent.py` is untouched. Use `agent/option2_agent.py`.
 
 ---
 
@@ -14,7 +12,7 @@ Old `agent/slurm_agent.py` is untouched. Use `agent/option2_agent.py`.
 | `src/scheduler/backends/process.py` | `LocalProcessBackend` — `python -m runner.run` per seed |
 | `src/scheduler/backends/slurm.py` | `SlurmBackend` — sbatch + singularity |
 | `src/scheduler/experiment.py` | Loop driven by `decide()` |
-| `agent/option2_agent.py` | Lease / heartbeat / post / complete |
+| `agent/slurm_agent.py` | Lease / heartbeat / post / complete |
 
 ---
 
@@ -23,7 +21,7 @@ Old `agent/slurm_agent.py` is untouched. Use `agent/option2_agent.py`.
 No Slurm / no DB required for the unit tests:
 
 ```bash
-poetry run python -m pytest tests/test_option2_loop.py -v
+poetry run python -m pytest tests/test_slurm_agent_loop.py -v
 ```
 
 Offline one-shot with a lease file (still needs a **running API** only if you post; the pytest uses a fake API).
@@ -34,7 +32,7 @@ With a real API + Step 1 schema applied:
 $env:SEEDGUARD_AGENT_TOKEN = "dev-agent-token-change-me"
 # 1) create experiment (202)
 # 2) run agent once with local backend:
-poetry run python -m agent.option2_agent `
+poetry run python -m agent.slurm_agent `
   --api http://127.0.0.1:8000 `
   --token $env:SEEDGUARD_AGENT_TOKEN `
   --backend local `
@@ -49,7 +47,7 @@ poetry run python -m agent.option2_agent `
 
 ```bash
 export SEEDGUARD_AGENT_TOKEN=...
-python -m agent.option2_agent \
+python -m agent.slurm_agent \
   --api https://<azure-app> \
   --token "$SEEDGUARD_AGENT_TOKEN" \
   --backend slurm \

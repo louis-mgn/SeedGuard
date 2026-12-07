@@ -1,4 +1,4 @@
-"""ECR adapter — Mode A (Option 2).
+"""ECR adapter — Mode A.
 
 Who calls this
 --------------
@@ -10,7 +10,7 @@ Mode B (legacy)
 ---------------
 The older design where the adapter submitted Slurm jobs lives in
 ``executor_mode_b_legacy.py``. Set ``ECR_LAUNCHER=slurm`` only if you
-intentionally want that behaviour on a login node (not for Option 2).
+intentionally want that behaviour on a login node (not for the agent).
 
 Private workdirs
 ----------------
@@ -33,7 +33,7 @@ from src.adapters.ecr.scoring import load_rank_rows, score_rows
 from src.adapters.ecr.workdir import ECR_RUNS, ECR_SRC, job_workdir, prepare_workdir
 
 ECR_SIF = os.environ.get("ECR_SIF", str(Path.home() / "ecr/ecr.sif"))
-# Mode A default for Option 2. Use ECR_LAUNCHER=slurm only for legacy Mode B.
+# Mode A default. Use ECR_LAUNCHER=slurm only for legacy Mode B.
 LAUNCHER = os.environ.get("ECR_LAUNCHER", "local")
 ECR_PYTHON = os.environ.get("ECR_PYTHON", "python")
 

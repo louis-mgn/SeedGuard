@@ -33,6 +33,8 @@ repos:
         name: "🔍 lint · Check case conflict"
       - id: check-docstring-first
         name: "🔍 lint · Check docstring first"
+      - id: check-ast
+        name: "🔍 lint · Check Python parses"
       - id: check-json
         name: "🔍 lint · Check JSON"
         exclude: ^frontend/tsconfig.*\.json$
