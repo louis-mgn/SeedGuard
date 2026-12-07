@@ -223,13 +223,12 @@ class ECRAdapter(Adapter):
     def _evaluate(self, result, infer_seed, metrics):
         # Recover the private workdir: .../save/trainSTAMP/best -> parents[2] == work
         work = Path(result.checkpoint_path).resolve().parents[2]
-        looks_private = (work / "save" / "redial_rec").is_dir() or (
-            work / "data"
-        ).exists()
-        if not looks_private:
+        if not (work / "save" / "redial_rec").is_dir() and not (work / "data").exists():
             # Fallback if layout differs: rebuild a workdir tagged by checkpoint hash.
             safe_hash = str(result.checkpoint_hash).replace(":", "_")
             work = ECR_RUNS / f"eval_{safe_hash}"
+            prepare_workdir(work)
+        elif not (work / "train_rec.py").exists():
             prepare_workdir(work)
 
         dump = Path(

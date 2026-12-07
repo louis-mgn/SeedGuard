@@ -6,6 +6,8 @@ Every source listed in manifest.stochastic_sources must be wired here.
 Can be longer/more complex if the model's library requires more setting
 """
 
+from __future__ import annotations
+
 import numpy as np
 
 

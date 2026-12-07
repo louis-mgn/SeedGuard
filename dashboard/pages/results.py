@@ -136,8 +136,11 @@ if status in ("queued", "running"):
                 st.rerun()
 
 
+# Filter out not selected metrics
+metrics = [m for m in result.metrics if m in detail["spec"]["metrics"]]
+
 # Nothing to show yet: just a message
-if not result.metrics:
+if not metrics:
     notices = {
         "queued": (st.info, "Waiting for an agent to pick this experiment up."),
         "running": (st.info, "Experiment is running, check back later."),
@@ -151,7 +154,7 @@ if not result.metrics:
 # Seed matrix
 st.subheader("Seed matrix")
 
-metric = st.selectbox("Metric", result.metrics)  # Metric selector
+metric = st.selectbox("Metric", metrics)  # Metric selector
 matrix = pd.DataFrame.from_dict(result.matrix(metric), orient="index")
 matrix.index.name = "checkpoint" if detail.get("mode") == "evaluate" else "train seed"
 st.dataframe(matrix)

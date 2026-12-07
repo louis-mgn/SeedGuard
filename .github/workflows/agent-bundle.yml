@@ -1,0 +1,45 @@
+name: agent-bundle
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - agent/**
+      - runner/**
+      - src/**
+      - scripts/cluster-*.sh
+      - .github/workflows/agent-bundle.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.10"
+
+      - name: Install the agent's runtime deps
+        run: pip install --quiet pydantic pyyaml
+
+      - name: Install ORAS
+        run: |
+          curl -fsSL https://github.com/oras-project/oras/releases/download/v1.2.0/oras_1.2.0_linux_amd64.tar.gz | tar -xz oras
+          sudo install -m 0755 oras /usr/local/bin/oras
+
+      - name: Bundle and push
+        run: |
+          tar --exclude=__pycache__ -czf agent.tar.gz agent runner src scripts/cluster-update.sh scripts/cluster-watch.sh
+          mkdir -p check && tar -xzf agent.tar.gz -C check
+          (cd check && python -c "import agent.slurm_agent")
+          ref="ghcr.io/$(echo '${{ github.repository }}' | tr '[:upper:]' '[:lower:]')/agent:${{ github.sha }}"
+          echo '${{ secrets.GITHUB_TOKEN }}' | oras login ghcr.io -u '${{ github.actor }}' --password-stdin
+          oras push "$ref" agent.tar.gz:application/gzip
+          oras tag "$ref" latest
+          echo "oras pull $ref -o \$HOME/agent-bundle" >> "$GITHUB_STEP_SUMMARY"

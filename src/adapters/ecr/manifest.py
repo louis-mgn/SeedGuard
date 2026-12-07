@@ -28,7 +28,12 @@ MANIFEST = Manifest(
         "train": ["init of new prompt parameters", "data order", "GPU non-determinism"],
         "infer": [],
     },
-    resources={"gpus": 1, "mem": "48G", "time": "08:00:00"},
+    resources={
+        "gpus": 1,
+        "mem": "48G",
+        "time": "08:00:00",
+        "time_evaluate": "01:00:00",
+    },
     stopping={
         "min_seeds": 3,
         "max_seeds": 5,

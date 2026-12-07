@@ -56,6 +56,7 @@ from src.db.experiments import seed_matrix_jobs
 
 
 app = FastAPI(title="SeedGuard API", version="1.0.0")
+agent_checkpoints: dict[str, list[str]] = {}
 
 ADAPTERS_DIR = Path(__file__).resolve().parents[1] / "adapters"
 _ENV_FILE = Path(__file__).resolve().parents[2] / ".env"
@@ -86,6 +87,7 @@ class ExperimentRequest(BaseModel):
 class LeaseBody(BaseModel):
     agent_id: str = Field(min_length=1)
     adapters: list[str] = Field(default_factory=list)  # empty = any adapter
+    checkpoints: dict[str, list[str]] = Field(default_factory=dict)
 
 
 class HeartbeatBody(BaseModel):
@@ -164,7 +166,8 @@ def get_checkpoints(name: str) -> dict[str, Any]:
         _load_manifest(name)
     except ValueError as error:
         raise HTTPException(status_code=404, detail=str(error)) from error
-    return {"adapter": name, "checkpoints": checkpoints.available(name)}
+    reported = agent_checkpoints.get(name)
+    return {"adapter": name, "checkpoints": reported or checkpoints.available(name)}
 
 
 @app.get("/experiments/{experiment_id}/jobs")
@@ -332,6 +335,7 @@ def agent_lease(
 ):
     """Claim the oldest matching queued experiment, or 204 if the queue is empty."""
     require_agent_token(authorization)
+    agent_checkpoints.update(body.checkpoints)
     with connect() as connection:
         leased = experiments.lease_experiment(
             connection, agent_id=body.agent_id, adapters=body.adapters
@@ -344,7 +348,11 @@ def agent_lease(
         defaults = _load_manifest(leased["adapter"]).resources
     except ValueError:
         defaults = {}
-    leased["resources"] = {**defaults, **(leased.get("resources") or {})}
+    resources = {**defaults, **(leased.get("resources") or {})}
+    evaluate_time = resources.pop("time_evaluate", None)
+    if evaluate_time and (leased.get("spec") or {}).get("mode") == "evaluate":
+        resources["time"] = evaluate_time
+    leased["resources"] = resources
     return leased
 
 
