@@ -2,24 +2,28 @@
 
 import io
 from datetime import datetime, timezone
+from pathlib import Path
 
 from reportlab.lib import colors
 from reportlab.lib.pagesizes import A4, landscape
 from reportlab.lib.styles import getSampleStyleSheet
 from reportlab.lib.units import cm
-from reportlab.platypus import Image, Paragraph, SimpleDocTemplate, Table
+from reportlab.platypus import Image, Paragraph, SimpleDocTemplate, Spacer, Table
 
+WORDMARK = Path(__file__).parent / "assets" / "wordmark.svg"
 TABLE_STYLE = [
     ("GRID", (0, 0), (-1, -1), 0.25, colors.grey),
     ("BACKGROUND", (0, 0), (-1, 0), colors.lightgrey),
     ("FONTSIZE", (0, 0), (-1, -1), 8),
+    ("TOPPADDING", (0, 0), (-1, -1), 5),
+    ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
 ]
 
 
 def pdf_table(frame):
     """A DataFrame as a PDF table: numbers rounded, missing values left empty."""
     body = frame.round(4).astype(object).fillna("").values.tolist()
-    return Table([list(frame.columns)] + body, style=TABLE_STYLE)
+    return Table([list(frame.columns)] + body, style=TABLE_STYLE, hAlign="LEFT")
 
 
 def build_pdf(experiment_id, status, matrix, metric, summary, table, figure):
@@ -43,6 +47,7 @@ def build_pdf(experiment_id, status, matrix, metric, summary, table, figure):
     image_file.seek(0)
 
     story = [
+        Spacer(1, 2 * cm),
         Paragraph("SeedGuard - case study export", styles["Heading1"]),
         Paragraph(
             f"<b>Experiment</b>: {experiment_id}<br/>"
@@ -51,14 +56,25 @@ def build_pdf(experiment_id, status, matrix, metric, summary, table, figure):
         ),
         Paragraph(f"Seed matrix ({metric})", styles["Heading2"]),
         pdf_table(matrix.reset_index()),
+        Spacer(1, 1 * cm),
         Paragraph("Stability: " + ", ".join(stability), styles["Normal"]),
         Paragraph("Seed scores", styles["Heading2"]),
         pdf_table(table),
+        Spacer(1, 1 * cm),
         Paragraph("Spread = best seed minus worst seed.", styles["Normal"]),
+        Spacer(1, 2 * cm),
         Image(image_file, width=width * scale, height=height * scale),
     ]
 
     buffer = io.BytesIO()
     title = f"SeedGuard case study - {experiment_id}"
-    SimpleDocTemplate(buffer, pagesize=landscape(A4), title=title).build(story)
+    SimpleDocTemplate(
+        buffer,
+        pagesize=landscape(A4),
+        title=title,
+        leftMargin=2 * cm,
+        rightMargin=2 * cm,
+        topMargin=1.5 * cm,
+        bottomMargin=1.5 * cm,
+    ).build(story)
     return buffer.getvalue()
