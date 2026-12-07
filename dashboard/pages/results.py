@@ -14,6 +14,7 @@ with st.container(
     st.title("Results", width="content")
     with st.container(horizontal=True, width="content"):
         cancel_button_slot = st.container()
+        pdf_button_slot = st.container()
         if st.button(
             "Developer info",
             icon=":material/terminal:",
@@ -185,13 +186,14 @@ st.subheader("Lead vs seed spread")
 st.pyplot(figure)
 
 # The PDF is only built when the button is clicked
-st.download_button(
-    "Export PDF",
-    lambda: pdf_export.build_pdf(
-        experiment_id, status, matrix, metric, summary, table, figure
-    ),
-    file_name=f"seedguard-case-study-{experiment_id[:8]}.pdf",
-    mime="application/pdf",
-    on_click="ignore",
-    type="primary",
-)
+with pdf_button_slot:
+    st.download_button(
+        "Export PDF",
+        lambda: pdf_export.build_pdf(
+            experiment_id, status, matrix, metric, summary, table, figure
+        ),
+        file_name=f"seedguard-case-study-{experiment_id[:8]}.pdf",
+        mime="application/pdf",
+        icon=":material/download:",
+        on_click="ignore",
+    )
