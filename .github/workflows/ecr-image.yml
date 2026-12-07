@@ -1,4 +1,4 @@
-name: ecr-image
+name: adapter-images
 
 on:
   push:
@@ -7,6 +7,7 @@ on:
       - runner/**
       - src/**
       - scripts/ecr.def
+      - scripts/dummy.def
       - .github/workflows/ecr-image.yml
   workflow_dispatch:
 
@@ -17,6 +18,10 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        adapter: [ecr, dummy]
     steps:
       - uses: actions/checkout@v4
 
@@ -33,9 +38,10 @@ jobs:
 
       - name: Build and push
         run: |
-          sudo apptainer build ecr.sif scripts/ecr.def
-          ref="ghcr.io/$(echo '${{ github.repository }}' | tr '[:upper:]' '[:lower:]')/ecr:${{ github.sha }}"
+          name='${{ matrix.adapter }}'
+          sudo apptainer build "$name.sif" "scripts/$name.def"
+          ref="ghcr.io/$(echo '${{ github.repository }}' | tr '[:upper:]' '[:lower:]')/$name:${{ github.sha }}"
           echo '${{ secrets.GITHUB_TOKEN }}' | oras login ghcr.io -u '${{ github.actor }}' --password-stdin
-          oras push "$ref" ecr.sif:application/vnd.sylabs.sif.layer.v1.sif
+          oras push "$ref" "$name.sif:application/vnd.sylabs.sif.layer.v1.sif"
           oras tag "$ref" latest
           echo "oras pull $ref -o \$HOME/images" >> "$GITHUB_STEP_SUMMARY"

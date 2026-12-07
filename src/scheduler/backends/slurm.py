@@ -48,6 +48,7 @@ class SlurmBackend:
         sbatch_args: list[str] | None = None,
         binds: list[str] | None = None,
         env: dict[str, str] | None = None,
+        nv: bool = True,
         poll_seconds: int = 30,
         max_retries: int = 1,
         max_parallel: int = 0,
@@ -61,6 +62,7 @@ class SlurmBackend:
             sbatch_args or ["--gres=gpu:1", "--mem=8G", "--time=01:00:00"]
         )
         self.binds = list(binds or [])
+        self.nv = nv
         self.env = dict(env or {})
         self.poll_seconds = poll_seconds
         self.max_retries = max_retries
@@ -95,14 +97,16 @@ class SlurmBackend:
         exports = "\n".join(
             f"export {key}={shlex.quote(value)}" for key, value in self.env.items()
         )
-        binds = " ".join(f"--bind {shlex.quote(b)}" for b in self.binds)
+        flags = ["--nv"] if self.nv else []
+        flags += [f"--bind {shlex.quote(b)}" for b in self.binds]
+        opts = " ".join(flags)
         cwd = shlex.quote(str(self.project_dir or run_dir))
         script = f"""#!/bin/bash
 #SBATCH --job-name={self.job_name(seed)}
 #SBATCH --output={log_path}
 {exports}
 cd {cwd}
-singularity exec --nv {binds} --pwd {cwd} {shlex.quote(self.sif)} \\
+singularity exec {opts} --pwd {cwd} {shlex.quote(self.sif)} \\
   python -m runner.run {shlex.quote(str(spec_path))} --train-seed {seed} --out {shlex.quote(str(out_json))}
 """
         script_path = run_dir / f"seed{seed}.sbatch"

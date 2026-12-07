@@ -50,6 +50,7 @@ if [ "$bundle_state" = "bundle updated" ]; then
 fi
 
 sync_artifact image "$REPO/ecr:latest" "$IMAGES"
+sync_artifact dummy "$REPO/dummy:latest" "$IMAGES"
 
 if [ -n "$ECR_SRC_REF" ]; then
     ecr_src_state="$(sync_artifact ecr-src "$ECR_SRC_REF" "$ECR_HOME")"
