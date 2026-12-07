@@ -163,18 +163,26 @@ stable_col.metric("Stable", stable, border=True, help="Stability needs 2 or more
 st.divider()
 st.header("Case study")
 lead_rows = st.data_editor(
-    pd.DataFrame({"metric": metrics, "lead": float("nan")}),
+    pd.DataFrame({"metric": metrics, "lead": ""}),
     column_config={
         "metric": "Metric",
-        "lead": st.column_config.NumberColumn(
+        "lead": st.column_config.TextColumn(
             "Lead over baseline",
-            help="Claimed lead over a baseline. Without any, the chart shows mean vs spread.",
+            help="Claimed lead over a baseline, e.g. 0.05. Leave empty for none: "
+            "without any lead the chart shows mean vs spread.",
+            validate=r"^(-?(\d+\.?\d*|\.\d+))?$",  # empty or a number
+            alignment="right",
         ),
     },
     disabled=["metric"],
     hide_index=True,
 )
-leads = {row.metric: row.lead for row in lead_rows.itertuples() if pd.notna(row.lead)}
+lead_numbers = pd.to_numeric(lead_rows["lead"], errors="coerce")
+leads = {
+    metric: lead
+    for metric, lead in zip(lead_rows["metric"], lead_numbers)
+    if pd.notna(lead)
+}
 
 table = graphs.seed_scores_table(result, metrics, leads)
 st.subheader("Seed scores")
@@ -183,7 +191,8 @@ st.caption("Spread = best seed minus worst seed.")
 
 figure = graphs.lead_vs_spread_chart(result, metrics, leads)
 st.subheader("Lead vs seed spread")
-st.pyplot(figure)
+with st.container(border=True):
+    st.pyplot(figure)
 
 # The PDF is only built when the button is clicked
 with pdf_button_slot:
