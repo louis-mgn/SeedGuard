@@ -12,9 +12,9 @@ with st.container(
     horizontal=True, horizontal_alignment="distribute", vertical_alignment="center"
 ):
     st.title("Results", width="content")
-    with st.container(horizontal=True, width="content"):
-        cancel_button_slot = st.container()
-        pdf_button_slot = st.container()
+    with st.container(horizontal=True, width="content", gap="small"):
+        cancel_button_slot = st.container(width="content")
+        pdf_button_slot = st.container(width="content")
         if st.button(
             "Developer info",
             icon=":material/terminal:",
