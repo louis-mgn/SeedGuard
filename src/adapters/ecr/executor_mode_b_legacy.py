@@ -1,6 +1,6 @@
 """Snapshot of the original Mode-B ECR executor (adapter calls sbatch itself).
 
-Kept for reference. Option 2 uses ``executor.py`` (Mode A: local subprocess
+Kept for reference. The agent uses ``executor.py`` (Mode A: local subprocess
 inside the container). Do not import this from the runner.
 """
 

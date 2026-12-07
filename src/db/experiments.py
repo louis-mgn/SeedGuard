@@ -1,7 +1,7 @@
-"""Option 2 experiment queue against the live Azure schema.
+"""Experiment queue against the live Azure schema.
 
-This module is the only place that mutates Option 2 rows. The FastAPI
-routes in ``src/api/option2.py`` call these helpers; the agent never
+This module is the only place that mutates experiment queue rows. The FastAPI
+routes in ``src/api/main.py`` call these helpers; the agent never
 talks to Postgres directly.
 
 Live ``experiments`` columns (do not invent extras):
@@ -138,7 +138,7 @@ def get_experiment(connection: Any, experiment_id: str) -> dict[str, Any] | None
     else:
         try:
             stop_info = json.loads(stop_reason)
-        except (TypeError, json.JSONDecodeError):
+        except TypeError, json.JSONDecodeError:
             stop_info = {"reason": stop_reason}
     return {
         "experiment_id": exp_id,
@@ -393,9 +393,9 @@ def latest_experiment_jobs(connection: Any, experiment_id: str) -> list[dict[str
 def seed_matrix_jobs(
     connection: Any, experiment_id: str
 ) -> list[dict[str, Any]] | None:
-    """Option 2 jobs in the legacy ``get_jobs`` row shape (for the dashboard matrix).
+    """Experiment jobs in the legacy ``get_jobs`` row shape (for the dashboard matrix).
 
-    Returns None if ``experiment_id`` is not an Option 2 experiment UUID.
+    Returns None if ``experiment_id`` is not an experiment UUID.
     """
     try:
         _ = uuid.UUID(experiment_id)

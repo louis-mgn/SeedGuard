@@ -1,24 +1,18 @@
 # Step 1 smoke — SQL + API + fake agent token
 
-Existing sync `POST /experiment/run` is untouched. This checks the **new** Option 2 queue.
+This checks the queue.
 
 ## Prerequisites
 
-1. `scripts/build.sql` already applied (specs / job_results).
-2. Apply additive schema:
-
-```bash
-psql "$DATABASE_URL" -f scripts/option2_schema.sql
-```
-
-3. In `.env`:
+1. `scripts/build.sql` applied (it creates all tables, including the experiment queue).
+2. In `.env`:
 
 ```env
 SEEDGUARD_DB_PASSWORD=...
 SEEDGUARD_AGENT_TOKEN=dev-agent-token-change-me
 ```
 
-4. Start API:
+3. Start API:
 
 ```bash
 poetry run uvicorn src.api.main:app --reload --port 8000
@@ -96,4 +90,3 @@ Invoke-RestMethod -Method Post -Uri "$API/agent/experiments/lease" -Headers $hea
 | Lease without token | 401 |
 | Second lease when empty | 204 |
 | Post job / decision / complete | 200 |
-| Old `POST /experiment/run` | Still works as before |

@@ -4,8 +4,7 @@ Run with ``uvicorn src.api.main:app --reload`` or ``python -m src.api.main``.
 
 API routes: async experiment create + agent lease/result path.
 
-Mounted alongside the existing sync ``/experiment/run`` routes (see
-``src/api/main.py``). This module is the *control plane* for Option 2:
+This module is the *control plane*:
 
 Public (no agent token)
   POST   /experiments              — queue an experiment
@@ -173,7 +172,7 @@ def get_experiment_jobs(experiment_id: str) -> dict[str, Any]:
     with connect() as connection:
         jobs = get_jobs(connection, experiment_id)
         if jobs is None:
-            # Not a legacy sync-run id: try the Option 2 queue (experiment_jobs).
+            # Not a legacy sync-run id: try the experiment queue (experiment_jobs).
             jobs = seed_matrix_jobs(connection, experiment_id)
     if jobs is None:
         raise HTTPException(status_code=404, detail="Experiment not found.")
