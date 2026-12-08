@@ -1,7 +1,7 @@
-"""Option 2 experiment queue against the live Azure schema.
+"""Experiment queue against the live Azure schema.
 
-This module is the only place that mutates Option 2 rows. The FastAPI
-routes in ``src/api/option2.py`` call these helpers; the agent never
+This module is the only place that mutates experiment queue rows. The FastAPI
+routes in ``src/api/main.py`` call these helpers; the agent never
 talks to Postgres directly.
 
 Live ``experiments`` columns (do not invent extras):
@@ -24,7 +24,6 @@ Leaves ``specs.py`` / legacy ``jobs.py`` unchanged.
 from __future__ import annotations
 
 import json
-import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
@@ -400,30 +399,6 @@ def latest_experiment_jobs(connection: Any, experiment_id: str) -> list[dict[str
     return [latest[seed] for seed in sorted(latest)]
 
 
-def seed_matrix_jobs(
-    connection: Any, experiment_id: str
-) -> list[dict[str, Any]] | None:
-    """Option 2 jobs in the legacy ``get_jobs`` row shape (for the dashboard matrix).
-
-    Returns None if ``experiment_id`` is not an Option 2 experiment UUID.
-    """
-    try:
-        _ = uuid.UUID(experiment_id)
-    except ValueError:
-        return None
-    if get_experiment(connection, experiment_id) is None:
-        return None
-    return [
-        {
-            **(job["result"] or {}),
-            "train_seed": job["train_seed"],
-            "status": job["status"],
-            "attempt": job["attempt"],
-        }
-        for job in latest_experiment_jobs(connection, experiment_id)
-    ]
-
-
 def save_decision(
     connection: Any, experiment_id: str, payload: dict[str, Any]
 ) -> dict[str, Any]:
@@ -473,7 +448,3 @@ def complete_experiment(
             (status, reason, _utcnow(), experiment_id),
         )
         return cursor.fetchone() is not None
-
-
-def dump_for_debug(payload: dict[str, Any]) -> str:
-    return json.dumps(payload, sort_keys=True, default=str)

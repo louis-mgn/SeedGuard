@@ -82,7 +82,7 @@ class LeaseKeeper(threading.Thread):
 
 
 class ApiClient:
-    """Thin HTTP client for Option 2 agent routes (Bearer auth, JSON bodies)."""
+    """Thin HTTP client for agent routes (Bearer auth, JSON bodies)."""
 
     def __init__(self, base_url: str, token: str, timeout: int = 60, retries: int = 10):
         self.base_url = base_url.rstrip("/")
@@ -371,7 +371,7 @@ class SlurmAgent:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="SeedGuard Option 2 experiment agent")
+    parser = argparse.ArgumentParser(description="SeedGuard experiment agent")
     _ = parser.add_argument("--api", required=True, help="API base URL")
     _ = parser.add_argument(
         "--token",

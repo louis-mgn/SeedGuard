@@ -1,4 +1,4 @@
-# Mode A dummy image for SeedGuard (Option 2 Step 3).
+# Mode A dummy image for SeedGuard (Step 3).
 # Build from the REPO ROOT (folder that contains src/ and runner/):
 #
 #   docker build -f src/adapters/dummy/Containerfile -t seedguard-dummy:latest .
