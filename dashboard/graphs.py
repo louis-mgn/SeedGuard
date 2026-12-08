@@ -8,7 +8,8 @@ from src.stats.stability import summarize
 # Same colours as .streamlit/config.toml, so the chart blends into the page
 BACKGROUND = "#0e1117"
 TEXT = "#fafafa"
-LEAD_COLOR = "#2ec4b6"
+MEAN_COLOR = "#2ec4b6"
+LEAD_COLOR = "#7c9cff"
 SPREAD_COLOR = "#e89c3f"
 
 
@@ -47,7 +48,7 @@ def seed_scores_table(result, metrics, leads):
 
 
 def lead_vs_spread_chart(result, metrics, leads):
-    """Paired horizontal bars per metric: the claimed lead (or the mean) next to the seed spread."""
+    """Horizontal bars per metric: mean and seed spread, plus the claimed lead where one is given."""
     means = []
     spreads = []
     most_seeds = 0
@@ -58,44 +59,48 @@ def lead_vs_spread_chart(result, metrics, leads):
         spreads.append(spread or 0.0)
         most_seeds = max(most_seeds, len(scores))
 
+    # (values, legend name, colour); metrics without a lead get no lead bar and no label
+    bar_sets = [(means, "Mean across seeds", MEAN_COLOR)]
+    lead_values = None
     if leads:
-        first = [leads.get(metric) or 0.0 for metric in metrics]
-        first_name = "ECR's lead over UniCRS (paper)"
-        title = "Seed noise next to the gain ECR claims"
-    else:
-        first = means
-        first_name = "Mean across seeds"
-        title = "Mean score and seed spread"
-    spread_name = f"Spread from the seed alone ({most_seeds} seeds)"
+        lead_values = [leads.get(metric, 0.0) for metric in metrics]
+        bar_sets.append((lead_values, "Claimed lead over baseline", LEAD_COLOR))
+    bar_sets.append(
+        (spreads, f"Spread from the seed alone ({most_seeds} seeds)", SPREAD_COLOR)
+    )
+    title = (
+        "Seed noise next to the claimed gain" if leads else "Mean score and seed spread"
+    )
 
     positions = np.arange(len(metrics))
-    height = 0.32
+    height = 0.8 / len(bar_sets)
 
     figure = Figure(
-        figsize=(9.5, max(3.6, 0.72 * len(metrics) + 1.6)), facecolor=BACKGROUND
+        figsize=(9.5, max(3.6, 0.9 * len(metrics) + 1.6)), facecolor=BACKGROUND
     )
     axes = figure.subplots()
     axes.set_facecolor(BACKGROUND)
-    bars = axes.barh(
-        positions - height / 2, first, height, color=LEAD_COLOR, label=first_name
-    )
-    axes.bar_label(bars, fmt="%.4g", padding=4, color=TEXT, fontsize=9)
-    bars = axes.barh(
-        positions + height / 2, spreads, height, color=SPREAD_COLOR, label=spread_name
-    )
-    axes.bar_label(bars, fmt="%.4g", padding=4, color=TEXT, fontsize=9)
+    for index, (values, name, color) in enumerate(bar_sets):
+        offset = (index - (len(bar_sets) - 1) / 2) * height
+        bars = axes.barh(positions + offset, values, height, color=color, label=name)
+        labels = [
+            "" if values is lead_values and metric not in leads else f"{value:.4g}"
+            for metric, value in zip(metrics, values)
+        ]
+        axes.bar_label(bars, labels=labels, padding=4, color=TEXT, fontsize=9)
+    every_value = [value for values, _, _ in bar_sets for value in values]
 
     axes.set_yticks(positions, metrics, color=TEXT)
     axes.invert_yaxis()  # first metric on top
     axes.set_xticks([])
     # Room for the value labels; negative leads keep their bar
-    axes.set_xlim(min(0, *first) * 1.22, (max(0, *first, *spreads) or 1.0) * 1.22)
+    axes.set_xlim(min(0, *every_value) * 1.22, (max(0, *every_value) or 1.0) * 1.22)
     for spine in axes.spines.values():
         spine.set_visible(False)
     axes.legend(
         loc="lower left",
         bbox_to_anchor=(0, 1.0),
-        ncol=2,
+        ncol=len(bar_sets),
         frameon=False,
         labelcolor=TEXT,
     )

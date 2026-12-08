@@ -162,8 +162,18 @@ stable_col.metric("Stable", stable, border=True, help="Stability needs 2 or more
 # Seed scores, lead-vs-spread chart and PDF export
 st.divider()
 st.header("Case study")
+st.subheader("Claimed lead over baseline")
+st.caption(
+    "Enter the improvement claimed for each metric. It is drawn next to the seed spread in the chart below. Kept while this browser tab stays open."
+)
+
+# Typed leads are remembered per experiment for the browser session
+saved_leads = st.session_state.setdefault("saved_leads", {}).get(experiment_id, {})
 lead_rows = st.data_editor(
-    pd.DataFrame({"metric": metrics, "lead": ""}),
+    pd.DataFrame(
+        {"metric": metrics, "lead": [saved_leads.get(m, "") for m in metrics]}
+    ),
+    key=f"leads-{experiment_id}",
     column_config={
         "metric": "Metric",
         "lead": st.column_config.TextColumn(
@@ -176,6 +186,9 @@ lead_rows = st.data_editor(
     },
     disabled=["metric"],
     hide_index=True,
+)
+st.session_state["saved_leads"][experiment_id] = dict(
+    zip(lead_rows["metric"], lead_rows["lead"].fillna(""))
 )
 lead_numbers = pd.to_numeric(lead_rows["lead"], errors="coerce")
 leads = {
