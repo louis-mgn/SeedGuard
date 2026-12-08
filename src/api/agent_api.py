@@ -14,12 +14,23 @@ from src.db import agents as agents_db
 from src.db import connect, experiments
 
 
+def agent_tokens() -> dict[str, str | None]:
+    tokens: dict[str, str | None] = {}
+    for segment in os.environ.get("SEEDGUARD_AGENT_TOKEN", "").split(","):
+        name, sep, token = segment.partition("=")
+        if sep and name.strip() and token.strip():
+            tokens[token.strip()] = name.strip()
+        elif not sep and name.strip():
+            tokens[name.strip()] = None
+    return tokens
+
+
 def require_agent_token(
     authorization: str | None = Header(default=None),
-) -> None:
+) -> str | None:
     """Reject agent routes unless Authorization matches ``SEEDGUARD_AGENT_TOKEN``."""
-    expected = os.environ.get("SEEDGUARD_AGENT_TOKEN", "").strip()
-    if not expected:
+    known = agent_tokens()
+    if not known:
         raise HTTPException(
             status_code=503,
             detail="SEEDGUARD_AGENT_TOKEN is not configured on the API.",
@@ -27,11 +38,27 @@ def require_agent_token(
     if not authorization or not authorization.startswith("Bearer "):
         raise HTTPException(status_code=401, detail="Missing Bearer token.")
     got = authorization.removeprefix("Bearer ").strip()
-    if not secrets.compare_digest(got, expected):
-        raise HTTPException(status_code=401, detail="Invalid agent token.")
+    for token, owner in known.items():
+        if secrets.compare_digest(got, token):
+            return owner
+    raise HTTPException(status_code=401, detail="Invalid agent token.")
+
+
+def deny_impersonation(owner: str | None, agent_id: str | None) -> None:
+    if owner is not None and agent_id is not None and owner != agent_id:
+        raise HTTPException(
+            status_code=403, detail=f"Token belongs to {owner!r}, not {agent_id!r}."
+        )
 
 
 router = APIRouter(prefix="/agent", dependencies=[Depends(require_agent_token)])
+
+
+def lease_holder(connection: Any, experiment_id: str) -> str | None:
+    detail = experiments.get_experiment(connection, experiment_id)
+    if detail is None:
+        raise HTTPException(status_code=404, detail="Experiment not found.")
+    return detail["lease_holder"]
 
 
 class LeaseBody(BaseModel):
@@ -60,8 +87,9 @@ class CompleteBody(BaseModel):
 
 
 @router.post("/experiments/lease", response_model=None)
-def agent_lease(body: LeaseBody):
+def agent_lease(body: LeaseBody, owner: str | None = Depends(require_agent_token)):
     """Claim the oldest matching queued experiment, or 204 if the queue is empty."""
+    deny_impersonation(owner, body.agent_id)
     with connect() as connection:
         agents_db.upsert_agent(
             connection,
@@ -92,8 +120,13 @@ def agent_lease(body: LeaseBody):
 
 
 @router.post("/experiments/{experiment_id}/heartbeat")
-def agent_heartbeat(experiment_id: str, body: HeartbeatBody) -> dict[str, Any]:
+def agent_heartbeat(
+    experiment_id: str,
+    body: HeartbeatBody,
+    owner: str | None = Depends(require_agent_token),
+) -> dict[str, Any]:
     """Extend the lease and report whether cancel was requested."""
+    deny_impersonation(owner, body.agent_id)
     with connect() as connection:
         result = experiments.heartbeat_experiment(
             connection, experiment_id, agent_id=body.agent_id
@@ -108,11 +141,14 @@ def agent_heartbeat(experiment_id: str, body: HeartbeatBody) -> dict[str, Any]:
 
 
 @router.post("/experiments/{experiment_id}/jobs")
-def agent_post_job(experiment_id: str, body: JobResultBody) -> dict[str, Any]:
+def agent_post_job(
+    experiment_id: str,
+    body: JobResultBody,
+    owner: str | None = Depends(require_agent_token),
+) -> dict[str, Any]:
     """Store one train-seed result JSON (idempotent on experiment/seed/attempt)."""
     with connect() as connection:
-        if experiments.get_experiment(connection, experiment_id) is None:
-            raise HTTPException(status_code=404, detail="Experiment not found.")
+        deny_impersonation(owner, lease_holder(connection, experiment_id))
         stored = experiments.save_experiment_job(
             connection,
             experiment_id,
@@ -125,22 +161,28 @@ def agent_post_job(experiment_id: str, body: JobResultBody) -> dict[str, Any]:
 
 
 @router.post("/experiments/{experiment_id}/decisions")
-def agent_post_decision(experiment_id: str, body: DecisionBody) -> dict[str, Any]:
+def agent_post_decision(
+    experiment_id: str,
+    body: DecisionBody,
+    owner: str | None = Depends(require_agent_token),
+) -> dict[str, Any]:
     """Append one ``decide()`` payload for auditing / resume."""
     with connect() as connection:
-        if experiments.get_experiment(connection, experiment_id) is None:
-            raise HTTPException(status_code=404, detail="Experiment not found.")
+        deny_impersonation(owner, lease_holder(connection, experiment_id))
         saved = experiments.save_decision(connection, experiment_id, body.payload)
         connection.commit()
     return saved
 
 
 @router.post("/experiments/{experiment_id}/complete")
-def agent_complete(experiment_id: str, body: CompleteBody) -> dict[str, Any]:
+def agent_complete(
+    experiment_id: str,
+    body: CompleteBody,
+    owner: str | None = Depends(require_agent_token),
+) -> dict[str, Any]:
     """Mark the experiment terminal and clear the lease."""
     with connect() as connection:
-        if experiments.get_experiment(connection, experiment_id) is None:
-            raise HTTPException(status_code=404, detail="Experiment not found.")
+        deny_impersonation(owner, lease_holder(connection, experiment_id))
         ok = experiments.complete_experiment(
             connection,
             experiment_id,
