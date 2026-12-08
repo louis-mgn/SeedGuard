@@ -9,7 +9,8 @@ from typing import Any
 from fastapi import APIRouter, Depends, Header, HTTPException, Response
 from pydantic import BaseModel, Field
 
-from src.api.shared import agent_checkpoints, load_manifest
+from src.api.shared import load_manifest
+from src.db import agents as agents_db
 from src.db import connect, experiments
 
 
@@ -61,10 +62,18 @@ class CompleteBody(BaseModel):
 @router.post("/experiments/lease", response_model=None)
 def agent_lease(body: LeaseBody):
     """Claim the oldest matching queued experiment, or 204 if the queue is empty."""
-    agent_checkpoints.update(body.checkpoints)
     with connect() as connection:
+        agents_db.upsert_agent(
+            connection,
+            agent_id=body.agent_id,
+            adapters=body.adapters,
+            checkpoints=body.checkpoints,
+        )
         leased = experiments.lease_experiment(
-            connection, agent_id=body.agent_id, adapters=body.adapters
+            connection,
+            agent_id=body.agent_id,
+            adapters=body.adapters,
+            checkpoints=body.checkpoints,
         )
         if leased is None:
             connection.commit()
