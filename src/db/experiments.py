@@ -24,7 +24,6 @@ Leaves ``specs.py`` / legacy ``jobs.py`` unchanged.
 from __future__ import annotations
 
 import json
-import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
@@ -391,30 +390,6 @@ def latest_experiment_jobs(connection: Any, experiment_id: str) -> list[dict[str
     return [latest[seed] for seed in sorted(latest)]
 
 
-def seed_matrix_jobs(
-    connection: Any, experiment_id: str
-) -> list[dict[str, Any]] | None:
-    """Experiment jobs in the legacy ``get_jobs`` row shape (for the dashboard matrix).
-
-    Returns None if ``experiment_id`` is not an experiment UUID.
-    """
-    try:
-        _ = uuid.UUID(experiment_id)
-    except ValueError:
-        return None
-    if get_experiment(connection, experiment_id) is None:
-        return None
-    return [
-        {
-            **(job["result"] or {}),
-            "train_seed": job["train_seed"],
-            "status": job["status"],
-            "attempt": job["attempt"],
-        }
-        for job in latest_experiment_jobs(connection, experiment_id)
-    ]
-
-
 def save_decision(
     connection: Any, experiment_id: str, payload: dict[str, Any]
 ) -> dict[str, Any]:
@@ -464,7 +439,3 @@ def complete_experiment(
             (status, reason, _utcnow(), experiment_id),
         )
         return cursor.fetchone() is not None
-
-
-def dump_for_debug(payload: dict[str, Any]) -> str:
-    return json.dumps(payload, sort_keys=True, default=str)

@@ -21,9 +21,3 @@ def save_spec(connection, config: dict) -> tuple[str, str]:
             (config["adapter"], config["backbone"], Jsonb(config), config_hash),
         )
         return cursor.fetchone()
-
-
-def list_specs(connection) -> list[str]:
-    with connection.cursor() as cursor:
-        cursor.execute(f"SELECT {EXPERIMENT_ID} FROM specs ORDER BY created_at")
-        return [row[0] for row in cursor.fetchall()]
