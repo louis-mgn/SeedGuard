@@ -37,6 +37,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
 from src.db import connect
+from src.db import agents as agents_db
 from src.db import experiments
 from src.results import ExperimentResult
 from src.spec import checkpoints
@@ -52,7 +53,6 @@ from src.db.experiments import seed_matrix_jobs
 
 
 app = FastAPI(title="SeedGuard API", version="1.0.0")
-agent_checkpoints: dict[str, list[str]] = {}
 
 ADAPTERS_DIR = Path(__file__).resolve().parents[1] / "adapters"
 _ENV_FILE = Path(__file__).resolve().parents[2] / ".env"
@@ -145,14 +145,22 @@ def get_adapter(name: str) -> dict[str, Any]:
 
 
 @app.get("/adapters/{name}/checkpoints")
-def get_checkpoints(name: str) -> dict[str, Any]:
-    """Trained checkpoints an ``evaluate`` run can list, for this adapter."""
+def get_checkpoints(name: str, agent_id: str | None = None) -> dict[str, Any]:
+    """Checkpoints an ``evaluate`` run can list: one agent's, or every online one's."""
     try:
         _load_manifest(name)
     except ValueError as error:
         raise HTTPException(status_code=404, detail=str(error)) from error
-    reported = agent_checkpoints.get(name)
-    return {"adapter": name, "checkpoints": reported or checkpoints.available(name)}
+    try:
+        with connect() as connection:
+            reported = agents_db.checkpoints_for(connection, name, agent_id=agent_id)
+    except Exception:
+        reported = []
+    return {
+        "adapter": name,
+        "agent_id": agent_id,
+        "checkpoints": reported or checkpoints.available(name),
+    }
 
 
 @app.get("/experiments/{experiment_id}/jobs")
@@ -208,8 +216,8 @@ def require_agent_token(
 
 
 @app.post("/experiments", status_code=202)
-def create_experiment(spec: Spec) -> dict[str, Any]:
-    """Queue an experiment for the cluster agent (does not train inline)."""
+def create_experiment(spec: Spec, agent_id: str | None = None) -> dict[str, Any]:
+    """Queue an experiment, optionally pinned to one agent."""
     try:
         manifest = _load_manifest(spec.adapter)
         manifest.validate_spec(spec)
@@ -218,6 +226,9 @@ def create_experiment(spec: Spec) -> dict[str, Any]:
             status_code=422, detail=f"Invalid config: {error}"
         ) from error
 
+    if agent_id:
+        require_known_agent(agent_id)
+
     try:
         with connect() as connection:
             created = experiments.create_experiment(
@@ -225,6 +236,7 @@ def create_experiment(spec: Spec) -> dict[str, Any]:
                 spec.model_dump(exclude_unset=True),
                 stopping=manifest.stopping,
                 resources=manifest.resources,
+                target_agent=agent_id,
             )
             connection.commit()
     except Exception as error:
@@ -232,7 +244,35 @@ def create_experiment(spec: Spec) -> dict[str, Any]:
             status_code=503, detail=f"Database unavailable: {error}"
         ) from error
 
-    return {"experiment_id": created["experiment_id"], "status": "queued"}
+    return {
+        "experiment_id": created["experiment_id"],
+        "status": "queued",
+        "target_agent": agent_id,
+    }
+
+
+def require_known_agent(agent_id: str) -> None:
+    try:
+        with connect() as connection:
+            known = {a["agent_id"] for a in agents_db.list_agents(connection)}
+    except Exception as error:
+        raise HTTPException(
+            status_code=503, detail=f"Database unavailable: {error}"
+        ) from error
+    if agent_id not in known:
+        raise HTTPException(status_code=404, detail=f"Unknown agent {agent_id!r}.")
+
+
+@app.get("/agents")
+def get_agents() -> dict[str, Any]:
+    try:
+        with connect() as connection:
+            known = agents_db.list_agents(connection)
+    except Exception as error:
+        raise HTTPException(
+            status_code=503, detail=f"Database unavailable: {error}"
+        ) from error
+    return {"agents": known}
 
 
 @app.get("/experiments")
@@ -283,10 +323,18 @@ def agent_lease(
 ):
     """Claim the oldest matching queued experiment, or 204 if the queue is empty."""
     require_agent_token(authorization)
-    agent_checkpoints.update(body.checkpoints)
     with connect() as connection:
+        agents_db.upsert_agent(
+            connection,
+            agent_id=body.agent_id,
+            adapters=body.adapters,
+            checkpoints=body.checkpoints,
+        )
         leased = experiments.lease_experiment(
-            connection, agent_id=body.agent_id, adapters=body.adapters
+            connection,
+            agent_id=body.agent_id,
+            adapters=body.adapters,
+            checkpoints=body.checkpoints,
         )
         if leased is None:
             connection.commit()

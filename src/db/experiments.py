@@ -45,6 +45,7 @@ def create_experiment(
     *,
     stopping: dict[str, Any] | None = None,
     resources: dict[str, Any] | None = None,
+    target_agent: str | None = None,
 ) -> dict[str, Any]:
     """Insert a queued experiment. Spec validation is the caller's job.
 
@@ -55,14 +56,16 @@ def create_experiment(
     with connection.cursor() as cursor:
         cursor.execute(
             """
-            INSERT INTO experiments (spec_id, status, stopping, resources, updated_at)
-            VALUES (%s, 'queued', %s, %s, %s)
+            INSERT INTO experiments
+                   (spec_id, status, stopping, resources, target_agent, updated_at)
+            VALUES (%s, 'queued', %s, %s, %s, %s)
             RETURNING experiment_id::text, status, created_at
             """,
             (
                 spec_id,
                 Jsonb(stopping if stopping is not None else {}),
                 Jsonb(resources if resources is not None else {}),
+                target_agent,
                 _utcnow(),
             ),
         )
@@ -106,7 +109,7 @@ def get_experiment(connection: Any, experiment_id: str) -> dict[str, Any] | None
             """
             SELECT e.experiment_id::text, e.status, e.stopping, e.resources,
                    e.cancel_requested, e.lease_holder, e.lease_expires_at,
-                   e.stop_reason, e.created_at, e.updated_at,
+                   e.stop_reason, e.created_at, e.updated_at, e.target_agent,
                    s.raw_config, s.adapter_name, s.backbone_name
             FROM experiments e
             JOIN specs s USING (spec_id)
@@ -128,6 +131,7 @@ def get_experiment(connection: Any, experiment_id: str) -> dict[str, Any] | None
         stop_reason,
         created_at,
         updated_at,
+        target_agent,
         raw_config,
         adapter_name,
         backbone_name,
@@ -138,7 +142,7 @@ def get_experiment(connection: Any, experiment_id: str) -> dict[str, Any] | None
     else:
         try:
             stop_info = json.loads(stop_reason)
-        except (TypeError, json.JSONDecodeError):
+        except TypeError, json.JSONDecodeError:
             stop_info = {"reason": stop_reason}
     return {
         "experiment_id": exp_id,
@@ -147,6 +151,7 @@ def get_experiment(connection: Any, experiment_id: str) -> dict[str, Any] | None
         "resources": resources,
         "cancel_requested": cancel_requested,
         "lease_holder": lease_holder,
+        "target_agent": target_agent,
         "lease_expires_at": lease_expires_at.isoformat() if lease_expires_at else None,
         "stop_info": stop_info,
         "stop_reason": stop_reason,
@@ -187,12 +192,18 @@ def lease_experiment(
     *,
     agent_id: str,
     adapters: list[str] | None = None,
+    checkpoints: dict[str, list[str]] | None = None,
     lease_seconds: int = DEFAULT_LEASE_SECONDS,
 ) -> dict[str, Any] | None:
-    """Lease the oldest queued (or expired) experiment this agent can run."""
+    """Lease the oldest queued experiment this agent is allowed to run.
+
+    Pinned work goes only to its agent; an unpinned ``evaluate`` needs every
+    checkpoint it names reported, unless the agent reports none for that adapter.
+    """
     now = _utcnow()
     expires = now + timedelta(seconds=lease_seconds)
     adapters = adapters or []
+    reported = json.dumps(checkpoints or {})
 
     with connection.cursor() as cursor:
         cursor.execute(
@@ -209,31 +220,30 @@ def lease_experiment(
             (now, now),
         )
 
-        if adapters:
-            cursor.execute(
-                """
-                SELECT e.experiment_id
-                  FROM experiments e
-                  JOIN specs s USING (spec_id)
-                 WHERE e.status = 'queued'
-                   AND s.adapter_name = ANY(%s)
-                 ORDER BY e.created_at NULLS LAST
-                 FOR UPDATE OF e SKIP LOCKED
-                 LIMIT 1
-                """,
-                (adapters,),
-            )
-        else:
-            cursor.execute(
-                """
-                SELECT e.experiment_id
-                  FROM experiments e
-                 WHERE e.status = 'queued'
-                 ORDER BY e.created_at NULLS LAST
-                 FOR UPDATE OF e SKIP LOCKED
-                 LIMIT 1
-                """
-            )
+        adapter_clause = "AND s.adapter_name = ANY(%s)" if adapters else ""
+        params: list[Any] = [
+            agent_id,
+            *([adapters] if adapters else []),
+            reported,
+            reported,
+        ]
+        cursor.execute(
+            f"""
+            SELECT e.experiment_id
+              FROM experiments e
+              JOIN specs s USING (spec_id)
+             WHERE e.status = 'queued'
+               AND (e.target_agent IS NULL OR e.target_agent = %s)
+               {adapter_clause}
+               AND (s.raw_config->>'mode' IS DISTINCT FROM 'evaluate'
+                    OR NOT (%s::jsonb ? s.adapter_name)
+                    OR s.raw_config->'checkpoints' <@ (%s::jsonb -> s.adapter_name))
+             ORDER BY e.created_at NULLS LAST
+             FOR UPDATE OF e SKIP LOCKED
+             LIMIT 1
+            """,
+            params,
+        )
         row = cursor.fetchone()
         if row is None:
             return None
