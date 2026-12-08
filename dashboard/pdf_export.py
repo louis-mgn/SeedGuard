@@ -2,15 +2,21 @@
 
 import io
 from datetime import datetime, timezone
-from pathlib import Path
+from xml.sax.saxutils import escape
 
 from reportlab.lib import colors
-from reportlab.lib.pagesizes import A4, landscape
+from reportlab.lib.pagesizes import A4
 from reportlab.lib.styles import getSampleStyleSheet
 from reportlab.lib.units import cm
-from reportlab.platypus import Image, Paragraph, SimpleDocTemplate, Spacer, Table
+from reportlab.platypus import (
+    Image,
+    PageBreak,
+    Paragraph,
+    SimpleDocTemplate,
+    Spacer,
+    Table,
+)
 
-WORDMARK = Path(__file__).parent / "assets" / "wordmark.svg"
 TABLE_STYLE = [
     ("GRID", (0, 0), (-1, -1), 0.25, colors.grey),
     ("BACKGROUND", (0, 0), (-1, 0), colors.lightgrey),
@@ -27,7 +33,7 @@ def pdf_table(frame):
 
 
 def build_pdf(experiment_id, status, matrix, metric, summary, table, figure):
-    """Seed matrix, stability, seed scores and chart as a landscape A4 PDF (bytes)."""
+    """Seed matrix, stability, seed scores and chart as an A4 PDF (bytes)."""
     styles = getSampleStyleSheet()
     stamped = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
 
@@ -39,22 +45,21 @@ def build_pdf(experiment_id, status, matrix, metric, summary, table, figure):
         if value is not None:
             stability.append(f"{key}={value}")
 
-    # Scale the chart to fit the page, however many metrics it has
+    # The chart gets its own page, scaled to fill it (17 x 24 cm of text area)
     width, height = figure.get_size_inches()
-    scale = min(24 * cm / width, 14 * cm / height)
+    scale = min(17 * cm / width, 24 * cm / height)
     image_file = io.BytesIO()
     figure.savefig(image_file, format="png", dpi=140, facecolor=figure.get_facecolor())
     image_file.seek(0)
 
     story = [
-        Spacer(1, 2 * cm),
         Paragraph("SeedGuard - case study export", styles["Heading1"]),
         Paragraph(
-            f"<b>Experiment</b>: {experiment_id}<br/>"
-            f"<b>Status</b>: {status} | <b>Exported</b>: {stamped}",
+            f"<b>Experiment</b>: {escape(str(experiment_id))}<br/>"
+            f"<b>Status</b>: {escape(str(status))} | <b>Exported</b>: {stamped}",
             styles["Normal"],
         ),
-        Paragraph(f"Seed matrix ({metric})", styles["Heading2"]),
+        Paragraph(f"Seed matrix ({escape(str(metric))})", styles["Heading2"]),
         pdf_table(matrix.reset_index()),
         Spacer(1, 1 * cm),
         Paragraph("Stability: " + ", ".join(stability), styles["Normal"]),
@@ -62,7 +67,7 @@ def build_pdf(experiment_id, status, matrix, metric, summary, table, figure):
         pdf_table(table),
         Spacer(1, 1 * cm),
         Paragraph("Spread = best seed minus worst seed.", styles["Normal"]),
-        Spacer(1, 2 * cm),
+        PageBreak(),
         Image(image_file, width=width * scale, height=height * scale),
     ]
 
@@ -70,7 +75,7 @@ def build_pdf(experiment_id, status, matrix, metric, summary, table, figure):
     title = f"SeedGuard case study - {experiment_id}"
     SimpleDocTemplate(
         buffer,
-        pagesize=landscape(A4),
+        pagesize=A4,
         title=title,
         leftMargin=2 * cm,
         rightMargin=2 * cm,
