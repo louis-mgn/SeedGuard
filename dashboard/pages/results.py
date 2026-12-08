@@ -1,7 +1,7 @@
 import pandas as pd
 import streamlit as st
 
-from dashboard import api
+from dashboard import api, graphs, pdf_export
 from src.results import ExperimentResult
 
 # Developer mode is kept in the session, so it stays on across reruns until toggled off
@@ -12,8 +12,9 @@ with st.container(
     horizontal=True, horizontal_alignment="distribute", vertical_alignment="center"
 ):
     st.title("Results", width="content")
-    with st.container(horizontal=True, width="content"):
-        cancel_button_slot = st.container()
+    with st.container(horizontal=True, width="content", gap="small"):
+        cancel_button_slot = st.container(width="content")
+        pdf_button_slot = st.container(width="content")
         if st.button(
             "Developer info",
             icon=":material/terminal:",
@@ -156,3 +157,67 @@ mean_col.metric("Mean", summary.get("mean"), format="%.4f", border=True)
 std_col.metric("Std", summary.get("std"), format="%.4f", border=True)
 spread_col.metric("Spread", summary.get("spread"), format="%.4f", border=True)
 stable_col.metric("Stable", stable, border=True, help="Stability needs 2 or more seeds")
+
+
+# Seed scores, lead-vs-spread chart and PDF export
+st.divider()
+st.header("Case study")
+with st.expander("Claimed lead over baseline"):
+    st.caption(
+        "Enter the improvement claimed for each metric. It is drawn next to the seed spread in the chart below. Kept while this browser tab stays open."
+    )
+
+    # Typed leads are remembered per experiment for the browser session
+    saved_leads = st.session_state.setdefault("saved_leads", {}).get(experiment_id, {})
+    lead_rows = st.data_editor(
+        pd.DataFrame(
+            {"metric": metrics, "lead": [saved_leads.get(m, "") for m in metrics]}
+        ),
+        key=f"leads-{experiment_id}",
+        column_config={
+            "metric": "Metric",
+            "lead": st.column_config.TextColumn(
+                "Lead over baseline",
+                help="Claimed lead over a baseline, e.g. 0.05. Leave empty for none: "
+                "without any lead the chart shows mean vs spread.",
+                validate=r"^(-?(\d+\.?\d*|\.\d+))?$",  # empty or a number
+                alignment="right",
+            ),
+        },
+        disabled=["metric"],
+        hide_index=True,
+        # This weird calculation makes sure the inner table is not scrollable which annoyed me af
+        height=35 * (len(metrics) + 1) + 3,
+    )
+    st.session_state["saved_leads"][experiment_id] = dict(
+        zip(lead_rows["metric"], lead_rows["lead"].fillna(""))
+    )
+lead_numbers = pd.to_numeric(lead_rows["lead"], errors="coerce")
+leads = {
+    metric: lead
+    for metric, lead in zip(lead_rows["metric"], lead_numbers)
+    if pd.notna(lead)
+}
+
+table = graphs.seed_scores_table(result, metrics, leads)
+st.subheader("Seed scores")
+st.dataframe(table, hide_index=True, width="stretch")
+st.caption("Spread = best seed minus worst seed.")
+
+figure = graphs.lead_vs_spread_chart(result, metrics, leads)
+st.subheader("Lead vs seed spread")
+with st.container(border=True):
+    st.pyplot(figure)
+
+# The PDF is only built when the button is clicked
+with pdf_button_slot:
+    st.download_button(
+        "Export PDF",
+        lambda: pdf_export.build_pdf(
+            experiment_id, status, matrix, metric, summary, table, figure
+        ),
+        file_name=f"seedguard-case-study-{experiment_id[:8]}.pdf",
+        mime="application/pdf",
+        icon=":material/download:",
+        on_click="ignore",
+    )
