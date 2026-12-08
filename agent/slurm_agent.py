@@ -227,6 +227,7 @@ class SlurmAgent:
                 "checkpoints": {
                     adapter: from_glob(pattern)
                     for adapter, pattern in self.checkpoint_globs.items()
+                    # techniquely, should rather be name, path than adapter, pattern no ? 
                 },
             },
         )
@@ -367,11 +368,7 @@ class SlurmAgent:
 
 
 def main(argv: list[str] | None = None) -> int:
-<<<<<<< HEAD
-    parser = argparse.ArgumentParser(description="SeedGuard agent")
-=======
     parser = argparse.ArgumentParser(description="SeedGuard experiment agent")
->>>>>>> main
     _ = parser.add_argument("--api", required=True, help="API base URL")
     _ = parser.add_argument(
         "--token",

@@ -332,10 +332,11 @@ def save_experiment_job(
     with connection.cursor() as cursor:
         cursor.execute(
             """
-            SELECT id::text, status FROM experiment_jobs
-             WHERE experiment_id = %s::uuid
-               AND train_seed = %s AND attempt = %s
-             LIMIT 1
+            SELECT id::text, status 
+            FROM experiment_jobs
+            WHERE experiment_id = %s::uuid
+            AND train_seed = %s AND attempt = %s
+            LIMIT 1
             """,
             (experiment_id, train_seed, attempt),
         )
