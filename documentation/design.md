@@ -14,18 +14,6 @@ Description of each table (what is stored, for what purpose...)
 
 This table stores the high-level experiment configuration provided by the user via the YAML file/dashboard's form. 
 
-*job_results*:
-- job_id (uuid): unique identifier generated for this specific execution 
-- spec_id (uuid): links this result back to its parent configuration in the `specs` table
-- train_seed (int): the specific training seed used for this run 
-- status (text): execution status of the job, is basically an enum that has not been enforced. Can take the floowing values : "completed", "failed", 
-- checkpoint_hash (text): hash identifying the saved model checkpoint artifact (that is directly stored in the AI-Lab cluster)
-- split_hash (text): in case a split seed is used, an hash identifying the exact dataset train/test split seed used
-- metrics_blob (jsonb): flexible storage for evaluation metrics and results 
-- created_at (timestamptz): timestamp of when the job result was recorded
-
-This table stores the output of individual training runs for specific training seeds. 
-
 *experiments*:
 - experiment_id (uuid):
 - spec_id (uuid):
@@ -50,15 +38,15 @@ This table
 This table 
 
 *experiment_jobs*:
-- id (uuid):
-- experiment_id (uuid):
-- train_seed (int):
+- id (uuid): unique identifier generated for this specific execution 
+- experiment_id (uuid): links this result back to its parent experiment in the `experiments` table. Reminder: inside 1 experiment, there may be several jobs (=training seeds). One job creates one checkpoint.
+- train_seed (int): the specific training seed used for this run 
 - attempt (int):
-- status (text):
-- result_blob (jsonb):
-- created_at (timestamptz):
+- status (text): execution status of the job, is basically an enum that has not been enforced. Can take the floowing values : "completed", "failed", "queued", "cancelled"
+- result_blob (jsonb): flexible storage for evaluation metrics and results 
+- created_at (timestamptz): timestamp of when the job result was recorded
 
-This table 
+This table stores the output of individual training runs for specific training seeds. 
 
 *ledger_entries*:
 - sequence_id (bigserial): strictly sequential (and auto-incremental), allows to know that for instance entry #5 must point to entry #4 via prev_hash. Exists for database performance, concurrency and canonical ordering purposes. For instance, concurrency wise, this database sequence acts as atomic gatekeeper, if two jobs or actions are run simultaneously.  

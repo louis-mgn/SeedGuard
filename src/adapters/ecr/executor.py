@@ -188,6 +188,7 @@ class ECRAdapter(Adapter):
     manifest = MANIFEST
 
     def _train(self, lib_cfg, spec, train_seed, split_seed, on_epoch):
+        # split_seed useless no ?? should be removed 
         # on_epoch is unused: train_rec.py does not call into SeedGuard callbacks.
         work = job_workdir(spec, train_seed)
         prepare_workdir(work)
@@ -217,6 +218,7 @@ class ECRAdapter(Adapter):
         return TrainResult(ckpt_dir, ckpt_hash, "redial", split_seed, spec)
 
     def load(self, spec, checkpoint):
+        # expects checkpoint to be the folder name under ECR_RUNS and not the hash !
         ckpt_dir, ckpt_hash = _find_checkpoint(ECR_RUNS / checkpoint / "save")
         return TrainResult(ckpt_dir, ckpt_hash, "redial", spec.seeds.split, spec)
 
