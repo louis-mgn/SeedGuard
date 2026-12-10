@@ -8,6 +8,7 @@ on:
       - src/**
       - scripts/ecr.def
       - scripts/dummy.def
+      - scripts/distilbert.def
       - .github/workflows/adapter-images.yml
   workflow_dispatch:
 
@@ -21,7 +22,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        adapter: [ecr, dummy]
+        adapter: [ecr, dummy, distilbert]
     steps:
       - uses: actions/checkout@v4
 

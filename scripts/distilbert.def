@@ -1,10 +1,7 @@
 Bootstrap: docker
 From: python:3.10-slim
 
-# SeedGuard DistilBERT image for the AAU L4 cluster.
-# Build on a compute node from the repository root:
-#   singularity build --fakeroot distilbert.sif scripts/distilbert.def
-# Model weights and SST-2 are downloaded at runtime and cached under $HOME.
+# SeedGuard DistilBERT image; model weights and SST-2 are cached at runtime.
 
 %files
     runner /app/runner
@@ -12,12 +9,9 @@ From: python:3.10-slim
 
 %post
     pip install --no-cache-dir --upgrade pip setuptools wheel
-
-    # Match the CUDA 12.1 / L4-compatible PyTorch stack used by ecr.def.
     pip install --no-cache-dir torch==2.4.1 \
         --index-url https://download.pytorch.org/whl/cu121 \
         --extra-index-url https://pypi.org/simple
-
     pip install --no-cache-dir \
         "numpy<2" \
         transformers==4.44.2 \
@@ -30,7 +24,8 @@ From: python:3.10-slim
 %environment
     export PYTHONPATH=/app
     export PYTHONUNBUFFERED=1
-    export HF_HOME="${HOME}/.cache/huggingface"
+    export SEEDGUARD_ARTIFACTS="${SEEDGUARD_ARTIFACTS:-$HOME/seedguard_artifacts}"
+    export HF_HOME="${HF_HOME:-$HOME/.cache/huggingface}"
     export HF_DATASETS_CACHE="${HF_HOME}/datasets"
 
 %runscript
