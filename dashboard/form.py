@@ -55,12 +55,12 @@ def agent_picker(adapter: str, mode: str) -> str | None:
         for a in agents
         if a["online"] and adapter in (a["adapters"] or [adapter])
     ]
+
     if not usable:
         st.warning("No agent is online, so nothing can run yet.")
+        return None
 
     options = usable if mode == "evaluate" else [ANY_AGENT] + usable
-    if st.session_state.get("agent_id") not in options:
-        st.session_state.pop("agent_id", None)
 
     choice = st.selectbox(
         "Agent",
