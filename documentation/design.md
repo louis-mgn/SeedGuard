@@ -24,18 +24,11 @@ This table stores the high-level experiment configuration provided by the user v
 - lease_holder (text):
 - lease_expires_at (timestamptz):
 - stop_info (jsonb):
+- target_agent(text): 
 - created_at (timestamptz):
 - completed_at (timestamptz):
 
 This table
-
-*experiments_decision*: 
-- decision_id (uuid):
-- experiment_id (uuid):
-- payload (jsonb):
-- created_at (timestamptz):
-
-This table 
 
 *experiment_jobs*:
 - id (uuid): unique identifier generated for this specific execution 
@@ -46,7 +39,16 @@ This table
 - result_blob (jsonb): flexible storage for evaluation metrics and results 
 - created_at (timestamptz): timestamp of when the job result was recorded
 
-This table stores the output of individual training runs for specific training seeds. 
+This table stores the output of individual training runs for specific training seeds. Inside result_blob, it also stores the evaluation of each infer seed for each training seed(=checkpoint). 
+
+*agents*:
+- agent_id (text): 
+- adapters (jsonb):
+- checkpoints (jsonb):
+- last_seen_at (timestamptz):
+- created_at (timestamptz):
+
+This table 
 
 *ledger_entries*:
 - sequence_id (bigserial): strictly sequential (and auto-incremental), allows to know that for instance entry #5 must point to entry #4 via prev_hash. Exists for database performance, concurrency and canonical ordering purposes. For instance, concurrency wise, this database sequence acts as atomic gatekeeper, if two jobs or actions are run simultaneously.  

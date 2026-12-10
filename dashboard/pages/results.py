@@ -146,7 +146,7 @@ st.subheader("Stability")
 
 summary = result.stability()[metric]
 if summary["stable"] is None:
-    stable = "—"
+    stable = "-"
 elif summary["stable"]:
     stable = "Yes"
 else:

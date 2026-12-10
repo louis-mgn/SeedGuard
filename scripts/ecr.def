@@ -3,7 +3,7 @@ From: python:3.10-slim
 
 # SeedGuard Mode A ECR image.
 # Python 3.10: new enough for pydantic 2.x annotations, and still has torch 2.4.1 wheels.
-# Built and published by .github/workflows/ecr-image.yml; the cluster pulls it with oras.
+# Built and published by .github/workflows/adapter-images.yml; the cluster pulls it with oras.
 # The runner and adapters are baked in, so jobs need no SeedGuard checkout.
 # ECR_SRC, checkpoints and data stay bind-mounted.
 

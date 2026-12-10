@@ -3,6 +3,8 @@ import streamlit as st
 import yaml
 from dashboard import api
 
+ANY_AGENT = "Any available"
+
 
 # Fills the form's fields from the uploaded file
 def fill_from_yaml(text: str) -> None:
@@ -41,6 +43,34 @@ def fill_from_yaml(text: str) -> None:
         st.session_state["hp_" + name] = str(value)
 
 
+def agent_picker(adapter: str, mode: str) -> str | None:
+    try:
+        agents = api.list_agents()
+    except RuntimeError as error:
+        st.error(str(error))
+        st.stop()
+
+    usable = [
+        a["agent_id"]
+        for a in agents
+        if a["online"] and adapter in (a["adapters"] or [adapter])
+    ]
+    if not usable:
+        st.warning("No agent is online, so nothing can run yet.")
+
+    options = usable if mode == "evaluate" else [ANY_AGENT] + usable
+    if st.session_state.get("agent_id") not in options:
+        st.session_state.pop("agent_id", None)
+
+    choice = st.selectbox(
+        "Agent",
+        options,
+        key="agent_id",
+        help="Checkpoints live on one machine, so an evaluation needs its agent.",
+    )
+    return None if choice == ANY_AGENT else choice
+
+
 # Builds the form, returns what is in the fields
 def config_form() -> dict:
     try:
@@ -62,6 +92,8 @@ def config_form() -> dict:
 
         values["mode"] = mode_col.selectbox("Mode", ["train", "evaluate"], key="mode")
 
+        values["agent_id"] = agent_picker(values["adapter"], values["mode"])
+
         # Hardcoded for now, not editable
         values["dataset"] = st.text_input("Dataset", value="redial", disabled=True)
 
@@ -72,7 +104,7 @@ def config_form() -> dict:
         if values["mode"] == "evaluate":
             values["checkpoints"] = st.multiselect(
                 "Checkpoints",
-                api.list_checkpoints(values["adapter"]),
+                api.list_checkpoints(values["adapter"], values["agent_id"]),
                 key="checkpoints",
             )
 

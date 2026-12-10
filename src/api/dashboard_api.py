@@ -7,7 +7,8 @@ from typing import Any
 
 from fastapi import APIRouter, HTTPException
 
-from src.api.shared import agent_checkpoints, list_adapters, load_manifest
+from src.api.shared import list_adapters, load_manifest
+from src.db import agents as agents_db
 from src.db import connect, experiments
 from src.results import ExperimentResult
 from src.spec import checkpoints
@@ -32,19 +33,51 @@ def get_adapter(name: str) -> dict[str, Any]:
 
 
 @router.get("/adapters/{name}/checkpoints")
-def get_checkpoints(name: str) -> dict[str, Any]:
-    """Trained checkpoints an ``evaluate`` run can list, for this adapter."""
+def get_checkpoints(name: str, agent_id: str | None = None) -> dict[str, Any]:
+    """Checkpoints an ``evaluate`` run can list: one agent's, or every online one's."""
     try:
         load_manifest(name)
     except ValueError as error:
         raise HTTPException(status_code=404, detail=str(error)) from error
-    reported = agent_checkpoints.get(name)
-    return {"adapter": name, "checkpoints": reported or checkpoints.available(name)}
+    try:
+        with connect() as connection:
+            reported = agents_db.checkpoints_for(connection, name, agent_id=agent_id)
+    except Exception:
+        reported = []
+    return {
+        "adapter": name,
+        "agent_id": agent_id,
+        "checkpoints": reported or checkpoints.available(name),
+    }
+
+
+def require_known_agent(agent_id: str) -> None:
+    try:
+        with connect() as connection:
+            known = {a["agent_id"] for a in agents_db.list_agents(connection)}
+    except Exception as error:
+        raise HTTPException(
+            status_code=503, detail=f"Database unavailable: {error}"
+        ) from error
+    if agent_id not in known:
+        raise HTTPException(status_code=404, detail=f"Unknown agent {agent_id!r}.")
+
+
+@router.get("/agents")
+def get_agents() -> dict[str, Any]:
+    try:
+        with connect() as connection:
+            known = agents_db.list_agents(connection)
+    except Exception as error:
+        raise HTTPException(
+            status_code=503, detail=f"Database unavailable: {error}"
+        ) from error
+    return {"agents": known}
 
 
 @router.post("/experiments", status_code=202)
-def create_experiment(spec: Spec) -> dict[str, Any]:
-    """Queue an experiment for the cluster agent (does not train inline)."""
+def create_experiment(spec: Spec, agent_id: str | None = None) -> dict[str, Any]:
+    """Queue an experiment, optionally pinned to one agent."""
     try:
         manifest = load_manifest(spec.adapter)
         manifest.validate_spec(spec)
@@ -53,6 +86,9 @@ def create_experiment(spec: Spec) -> dict[str, Any]:
             status_code=422, detail=f"Invalid config: {error}"
         ) from error
 
+    if agent_id:
+        require_known_agent(agent_id)
+
     try:
         with connect() as connection:
             created = experiments.create_experiment(
@@ -60,6 +96,7 @@ def create_experiment(spec: Spec) -> dict[str, Any]:
                 spec.model_dump(exclude_unset=True),
                 stopping=manifest.stopping,
                 resources=manifest.resources,
+                target_agent=agent_id,
             )
             connection.commit()
     except Exception as error:
@@ -67,7 +104,11 @@ def create_experiment(spec: Spec) -> dict[str, Any]:
             status_code=503, detail=f"Database unavailable: {error}"
         ) from error
 
-    return {"experiment_id": created["experiment_id"], "status": "queued"}
+    return {
+        "experiment_id": created["experiment_id"],
+        "status": "queued",
+        "target_agent": agent_id,
+    }
 
 
 @router.get("/experiments")
