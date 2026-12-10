@@ -2,7 +2,7 @@ name: adapter-images
 
 on:
   push:
-    branches: [main]
+    branches: [main, feature/distilbert-adapter]
     paths:
       - runner/**
       - src/**
