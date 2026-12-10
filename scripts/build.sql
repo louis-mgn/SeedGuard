@@ -48,6 +48,15 @@ CREATE TABLE ledger_entries (
 -- Index to ensure hash-chain continuity checks are fast
 CREATE INDEX idx_ledger_sequence ON ledger_entries(sequence_id);
 
+CREATE TABLE IF NOT EXISTS agents (
+    agent_id TEXT PRIMARY KEY,
+    adapters JSONB NOT NULL DEFAULT '[]'::jsonb,
+    checkpoints JSONB NOT NULL DEFAULT '{}'::jsonb,
+    last_seen_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE INDEX IF NOT EXISTS idx_agents_last_seen ON agents (last_seen_at DESC);
 
 -- One row per queued/running experiment the agent can lease.
 CREATE TABLE IF NOT EXISTS experiments (
@@ -61,6 +70,7 @@ CREATE TABLE IF NOT EXISTS experiments (
     lease_holder TEXT,
     lease_expires_at TIMESTAMPTZ,
     stop_info JSONB,
+    target_agent TEXT REFERENCES agents(agent_id) ON UPDATE CASCADE,
     created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
     completed_at TIMESTAMPTZ
 );
@@ -96,3 +106,7 @@ CREATE TABLE IF NOT EXISTS experiment_jobs (
 
 CREATE INDEX IF NOT EXISTS idx_experiment_jobs_exp
     ON experiment_jobs (experiment_id, train_seed);
+
+CREATE INDEX IF NOT EXISTS idx_experiments_target_agent
+    ON experiments (target_agent)
+    WHERE status = 'queued';

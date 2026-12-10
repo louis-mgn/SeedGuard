@@ -6,9 +6,6 @@ from pathlib import Path
 
 ADAPTERS_DIR = Path(__file__).resolve().parents[1] / "adapters"
 
-# Checkpoints the agent reported while leasing, per adapter
-agent_checkpoints: dict[str, list[str]] = {}
-
 
 # Names of the folders in src/adapters that have a manifest.py, e.g. "dummy"
 def list_adapters() -> list[str]:
