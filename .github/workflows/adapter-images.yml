@@ -8,7 +8,7 @@ on:
       - src/**
       - scripts/ecr.def
       - scripts/dummy.def
-      - .github/workflows/ecr-image.yml
+      - .github/workflows/adapter-images.yml
   workflow_dispatch:
 
 permissions:

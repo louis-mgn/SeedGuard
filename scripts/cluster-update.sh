@@ -49,7 +49,7 @@ if [ "$bundle_state" = "bundle updated" ]; then
     tar -xzf "$BUNDLE/agent.tar.gz" -C "$BUNDLE"
 fi
 
-sync_artifact image "$REPO/ecr:latest" "$IMAGES"
+sync_artifact ecr "$REPO/ecr:latest" "$IMAGES"
 sync_artifact dummy "$REPO/dummy:latest" "$IMAGES"
 
 if [ -n "$ECR_SRC_REF" ]; then

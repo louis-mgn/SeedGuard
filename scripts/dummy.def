@@ -2,7 +2,7 @@ Bootstrap: docker
 From: python:3.12-slim
 
 # SeedGuard dummy adapter image.
-# Built and published by .github/workflows/ecr-image.yml; the cluster pulls it with oras.
+# Built and published by .github/workflows/adapter-images.yml; the cluster pulls it with oras.
 # SEEDGUARD_ARTIFACTS defaults into $HOME so checkpoints outlive the container.
 
 %files
