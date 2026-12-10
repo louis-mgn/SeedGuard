@@ -165,10 +165,11 @@ def build_backend(
             f"No --image for adapter {adapter!r}. Pass --image {adapter}=/path/to.sif"
         )
     resources = resources or {}
+    gpus = resources.get("gpus", 1)
     # Map API ``resources`` JSON into sbatch flags; fall back to a small GPU job.
     sbatch_args = []
-    if resources.get("gpus"):
-        sbatch_args.append(f"--gres=gpu:{resources['gpus']}")
+    if gpus:
+        sbatch_args.append(f"--gres=gpu:{gpus}")
     if "mem" in resources:
         sbatch_args.append(f"--mem={resources['mem']}")
     if "time" in resources:
@@ -181,6 +182,7 @@ def build_backend(
         project_dir=project_dir,
         sif=sif,
         sbatch_args=sbatch_args,
+        nv=bool(gpus),
         binds=[f"{project_dir}:{project_dir}"] if project_dir else [],
         env={"PYTHONPATH": str(project_dir)} if project_dir else {},
         experiment_id=experiment_id,
