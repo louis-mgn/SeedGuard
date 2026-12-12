@@ -120,12 +120,11 @@ def list_experiments() -> dict[str, Any]:
 
 @router.get("/experiments/{experiment_id}")
 def get_experiment(experiment_id: str) -> dict[str, Any]:
-    """Full experiment detail including posted jobs and decide() audit trail."""
+    """Full experiment detail including posted jobs."""
     with connect() as connection:
         detail = experiments.get_experiment(connection, experiment_id)
         if detail is None:
             raise HTTPException(status_code=404, detail="Experiment not found.")
-        decisions = experiments.get_decisions(connection, experiment_id)
         jobs = experiments.list_experiment_jobs(connection, experiment_id)
 
     seeds = detail["spec"]["seeds"].get("train") or detail["spec"]["checkpoints"]
@@ -133,7 +132,7 @@ def get_experiment(experiment_id: str) -> dict[str, Any]:
     summary = ExperimentResult.from_detail(
         {**detail, "jobs": jobs, "progress": {"total": total}}
     ).as_dict()
-    return {**detail, **summary, "decisions": decisions, "jobs": jobs}
+    return {**detail, **summary, "jobs": jobs}
 
 
 @router.post("/experiments/{experiment_id}/cancel")
