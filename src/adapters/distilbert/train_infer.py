@@ -236,7 +236,7 @@ def train(
             learning_rate=float(_hp(spec, "learning_rate", 2e-5)),
             seed=train_seed,
             data_seed=train_seed,
-            evaluation_strategy="epoch",
+            eval_strategy="epoch",
             save_strategy="no",
             logging_strategy="epoch",
             report_to=[],
