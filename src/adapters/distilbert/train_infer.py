@@ -13,7 +13,7 @@ from typing import Any
 
 MODEL_BY_BACKBONE = {"distilbert": "distilbert-base-uncased"}
 DATASET = ("nyu-mll/glue", "sst2")
-VALID_METRICS = {"accuracy", "f1"}
+VALID_METRICS = {"accuracy", "precision", "recall", "roc_auc", "f1"}
 
 
 def _read_spec(path: Path) -> dict[str, Any]:
@@ -143,12 +143,22 @@ def _validation_data(spec: dict[str, Any], tokenizer):
     )
 
 
-def _metric_values(labels, predictions) -> dict[str, float]:
-    from sklearn.metrics import accuracy_score, f1_score
+def _metric_values(labels, predictions, positive_probabilities) -> dict[str, float]:
+    from sklearn.metrics import accuracy_score, precision_score, recall_score, roc_auc_score, f1_score
 
+    #maybe not needed, but just in case
+    unique_labels = set(labels)                                                             
+    if unique_labels != {0, 1}:                                                             
+        raise ValueError(                                                                   
+             f"ROC-AUC requires both sentiment classes (0 and 1); "                          
+             f"found labels: {sorted(unique_labels)}"                                        
+        ) 
     return {
         "accuracy": float(accuracy_score(labels, predictions)),
-        "f1": float(f1_score(labels, predictions, zero_division=0)),
+        "precision": float(precision_score(labels, predictions, pos_label=1, zero_division=0)),
+        "recall": float(recall_score(labels, predictions, pos_label=1, zero_division=0)),
+        "roc_auc": float(roc_auc_score(labels, positive_probabilities)),
+        "f1": float(f1_score(labels, predictions, pos_label=1, zero_division=0)),
     }
 
 
@@ -220,8 +230,13 @@ def train(
         logits = prediction.predictions
         if isinstance(logits, tuple):
             logits = logits[0]
-        predictions = np.asarray(logits).argmax(axis=-1)
-        return _metric_values(prediction.label_ids, predictions)
+
+        logits = np.asarray(logits)
+        predictions = logits.argmax(axis=-1)
+        shifted_logits = logits - logits.max(axis=-1, keepdims=True)
+        probabilities = np.exp(shifted_logits)
+        probabilities /= probabilities.sum(axis=-1, keepdims=True)
+        return _metric_values(prediction.label_ids, predictions, probabilities[:, 1])
 
     checkpoint_root.mkdir(parents=True, exist_ok=True)
     temporary_root = Path(
@@ -292,7 +307,6 @@ def infer(
     metrics: list[str],
 ) -> dict[str, Any]:
     import torch
-    from sklearn.metrics import accuracy_score, f1_score
     from torch.utils.data import DataLoader
     from transformers import AutoModelForSequenceClassification, AutoTokenizer, set_seed
 
@@ -356,11 +370,9 @@ def infer(
             if pass_index == 0:
                 labels = torch.cat(pass_labels).numpy()
 
-    predictions = (probability_sum / mc_passes).argmax(dim=-1).numpy()
-    all_metrics = {
-        "accuracy": float(accuracy_score(labels, predictions)),
-        "f1": float(f1_score(labels, predictions, zero_division=0)),
-    }
+    mean_probabilities = (probability_sum / mc_passes).numpy()
+    predictions = mean_probabilities.argmax(dim=-1).numpy()
+    all_metrics = _metric_values(labels, predictions, mean_probabilities[:, 1])
     return {
         "metrics": {metric: all_metrics[metric] for metric in metrics},
         "infer_seed": infer_seed,

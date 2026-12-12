@@ -20,7 +20,7 @@ MANIFEST = Manifest(
             },
         },
     },
-    valid_metrics=("accuracy", "f1"),
+    valid_metrics=("accuracy", "precision", "recall", "roc_auc", "f1"),
     stochastic_sources={
         "split": ["train/validation/test partition"],
         "train": [
