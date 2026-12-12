@@ -11,7 +11,7 @@ jobs_queued() { squeue -h -u "$USER" -o "%j" 2>/dev/null | grep -q "^sg-"; }
 
 while true; do
     echo "--- $(date -Is)"
-    if bash "$UPDATE" 2>/dev/null | grep -q "bundle updated"; then
+    if bash "$UPDATE" 2>/dev/null | grep "bundle updated" > /dev/null; then
         if jobs_queued; then
             echo "new bundle held back: jobs in flight"
         else
