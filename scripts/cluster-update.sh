@@ -10,7 +10,7 @@ ECR_SRC_REF="${SEEDGUARD_ECR_SRC_REF-ghcr.io/cosminraita/ecr/src:latest}"
 REGISTRY_AUTH="${SEEDGUARD_REGISTRY_AUTH:-$HOME/.docker/config.json}"
 RETRIES="${SEEDGUARD_PULL_RETRIES:-30}"
 
-if [ -t 2 ]; then PROGRESS=(--progress-bar); else PROGRESS=(-sS); fi
+if [ -t 2 ]; then PROGRESS=(-S); else PROGRESS=(-sS); fi
 
 registry_token() {
     local host="$1" repo="$2" basic
@@ -26,7 +26,7 @@ verified() {
 }
 
 fetch_blob() {
-    local host="$1" repo="$2" digest="$3" out="$4" token attempt
+    local host="$1" repo="$2" digest="$3" out="$4" token attempt have
     for ((attempt = 1; attempt <= RETRIES; attempt++)); do
         if [ -s "$out" ] && verified "$digest" "$out"; then
             return 0
@@ -36,10 +36,13 @@ fetch_blob() {
             sleep 10
             continue
         fi
-        if curl -fL --http1.1 -C - --connect-timeout 30 \
+        have=0
+        [ -f "$out" ] && have="$(stat -c%s "$out")"
+        if curl -fL -C "$have" --connect-timeout 30 \
             --speed-limit 1024 --speed-time 60 "${PROGRESS[@]}" \
             -H "Authorization: Bearer $token" \
-            -o "$out" "https://$host/v2/$repo/blobs/$digest"; then
+            "https://$host/v2/$repo/blobs/$digest" |
+            dd of="$out" bs=16M iflag=fullblock oflag=append conv=notrunc status=none; then
             verified "$digest" "$out" && return 0
             echo "$(basename "$out"): checksum mismatch, starting over" >&2
             rm -f "$out"
