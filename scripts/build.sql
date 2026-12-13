@@ -16,22 +16,6 @@ CREATE TABLE specs (
 CREATE INDEX idx_specs_config ON specs USING gin (raw_config);
 
 
--- 2. Jobs / Results Table: Stores individual training/evaluation outputs
-CREATE TABLE job_results (
-    job_id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
-    spec_id UUID NOT NULL REFERENCES specs(spec_id) ON DELETE CASCADE,
-    train_seed INT NOT NULL,
-    status TEXT NOT NULL, -- e.g., 'completed', 'failed'
-    checkpoint_hash TEXT,
-    split_hash TEXT,
-    -- Metrics and learning curves stored flexibly in JSONB
-    metrics_blob JSONB,
-    created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
-);
-
-CREATE INDEX idx_jobs_spec ON job_results(spec_id);
-CREATE INDEX idx_jobs_metrics ON job_results USING gin (metrics_blob);
-
 
 -- 3. Ledger Table: Stores the hash-chain fields. Continuity is computed and
 -- verified by the application, not enforced here.
@@ -80,17 +64,6 @@ CREATE INDEX IF NOT EXISTS idx_experiments_status_created
 CREATE INDEX IF NOT EXISTS idx_experiments_lease_expires
     ON experiments (lease_expires_at)
     WHERE status = 'running';
-
--- Stopping decisions posted by the agent after each batch.
-CREATE TABLE IF NOT EXISTS experiment_decisions (
-    decision_id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
-    experiment_id UUID NOT NULL REFERENCES experiments(experiment_id) ON DELETE CASCADE,
-    payload JSONB NOT NULL,
-    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
-);
-
-CREATE INDEX IF NOT EXISTS idx_experiment_decisions_exp
-    ON experiment_decisions (experiment_id, created_at);
 
 -- Per-seed results (keeps attempt history; leaves job_results alone).
 CREATE TABLE IF NOT EXISTS experiment_jobs (

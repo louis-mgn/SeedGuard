@@ -7,13 +7,12 @@ talks to Postgres directly.
 Live ``experiments`` columns (do not invent extras):
   experiment_id, spec_id, status, stopping, resources,
   lease_holder, lease_expires_at, cancel_requested, stop_reason,
-  created_at, updated_at
+  created_at, completed_at
 
 Related tables
 --------------
-- ``specs`` — hashed YAML config (via ``save_spec``)
-- ``experiment_jobs`` — one row per (experiment, train_seed, attempt)
-- ``experiment_decisions`` — audit log of ``decide()`` payloads
+- ``specs`` - hashed YAML config (via ``save_spec``)
+- ``experiment_jobs`` - one row per (experiment, train_seed, attempt)
 
 Status flow: ``queued`` → ``running`` (leased) → ``completed``|``failed``|``cancelled``.
 Expired leases are reset to ``queued`` so another agent can pick them up.
@@ -75,30 +74,6 @@ def create_experiment(
         "status": status,
         "created_at": created_at.isoformat() if created_at else None,
     }
-
-
-def get_decisions(connection: Any, experiment_id: str) -> list[dict[str, Any]] | None:
-    with connection.cursor() as cursor:
-        _ = cursor.execute(
-            """
-            SELECT decision_id::text, payload, created_at
-                FROM experiment_decisions
-                WHERE experiment_id = %s::uuid
-                ORDER BY created_at
-            """,
-            (experiment_id,),
-        )
-        decisions = [
-            {
-                "decision_id": did,
-                "payload": payload,
-                "created_at": created.isoformat() if created else None,
-            }
-            for did, payload, created in cursor.fetchall()
-        ]
-    if not decisions:
-        return None
-    return decisions
 
 
 def get_experiment(connection: Any, experiment_id: str) -> dict[str, Any] | None:
@@ -290,10 +265,10 @@ def heartbeat_experiment(
             UPDATE experiments
                SET lease_expires_at = %s,
                    updated_at = %s
-             WHERE experiment_id = %s::uuid
+            WHERE experiment_id = %s::uuid
                AND status = 'running'
                AND lease_holder = %s
-         RETURNING cancel_requested
+            RETURNING cancel_requested
             """,
             (expires, now, experiment_id, agent_id),
         )
@@ -398,26 +373,6 @@ def latest_experiment_jobs(connection: Any, experiment_id: str) -> list[dict[str
     for job in list_experiment_jobs(connection, experiment_id):
         latest[job["train_seed"]] = job  # rows are ordered by seed, attempt
     return [latest[seed] for seed in sorted(latest)]
-
-
-def save_decision(
-    connection: Any, experiment_id: str, payload: dict[str, Any]
-) -> dict[str, Any]:
-    """Append one decide() payload (always inserts; never overwrites)."""
-    with connection.cursor() as cursor:
-        cursor.execute(
-            """
-            INSERT INTO experiment_decisions (experiment_id, payload)
-            VALUES (%s::uuid, %s)
-            RETURNING decision_id::text, created_at
-            """,
-            (experiment_id, Jsonb(payload)),
-        )
-        decision_id, created_at = cursor.fetchone()
-    return {
-        "decision_id": decision_id,
-        "created_at": created_at.isoformat() if created_at else None,
-    }
 
 
 def complete_experiment(

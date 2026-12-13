@@ -160,20 +160,6 @@ def agent_post_job(
     return stored
 
 
-@router.post("/experiments/{experiment_id}/decisions")
-def agent_post_decision(
-    experiment_id: str,
-    body: DecisionBody,
-    owner: str | None = Depends(require_agent_token),
-) -> dict[str, Any]:
-    """Append one ``decide()`` payload for auditing / resume."""
-    with connect() as connection:
-        deny_impersonation(owner, lease_holder(connection, experiment_id))
-        saved = experiments.save_decision(connection, experiment_id, body.payload)
-        connection.commit()
-    return saved
-
-
 @router.post("/experiments/{experiment_id}/complete")
 def agent_complete(
     experiment_id: str,
