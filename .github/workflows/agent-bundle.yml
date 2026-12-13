@@ -2,7 +2,7 @@ name: agent-bundle
 
 on:
   push:
-    branches: [main]
+    branches: [main, feature/distilbert-adapter]
     paths:
       - agent/**
       - runner/**
