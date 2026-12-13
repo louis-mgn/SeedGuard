@@ -141,27 +141,39 @@ def _validation_data(spec: dict[str, Any], tokenizer):
         tokenizer,
         int(_hp(spec, "max_length", 64)),
     )
-         
-def _metric_values(labels, predictions, positive_probabilities, include_roc_auc=True) -> dict[str, float]:
-    from sklearn.metrics import accuracy_score, precision_score, recall_score, roc_auc_score, f1_score
 
-    #maybe not needed, but just in case
-    unique_labels = set(labels)                                                             
-    if unique_labels != {0, 1} and include_roc_auc:                                                             
-        raise ValueError(                                                                   
-             f"ROC-AUC requires both sentiment classes (0 and 1); "                          
-             f"found labels: {sorted(unique_labels)}"                                        
-        ) 
+
+def _metric_values(
+    labels, predictions, positive_probabilities, include_roc_auc=True
+) -> dict[str, float]:
+    from sklearn.metrics import (
+        accuracy_score,
+        precision_score,
+        recall_score,
+        roc_auc_score,
+        f1_score,
+    )
+
+    # maybe not needed, but just in case
+    unique_labels = set(labels)
+    if unique_labels != {0, 1} and include_roc_auc:
+        raise ValueError(
+            f"ROC-AUC requires both sentiment classes (0 and 1); "
+            f"found labels: {sorted(unique_labels)}"
+        )
     values = {
         "accuracy": float(accuracy_score(labels, predictions)),
-        "precision": float(precision_score(labels, predictions, pos_label=1, zero_division=0)),
-        "recall": float(recall_score(labels, predictions, pos_label=1, zero_division=0)),
+        "precision": float(
+            precision_score(labels, predictions, pos_label=1, zero_division=0)
+        ),
+        "recall": float(
+            recall_score(labels, predictions, pos_label=1, zero_division=0)
+        ),
         "f1": float(f1_score(labels, predictions, pos_label=1, zero_division=0)),
     }
     if include_roc_auc:
         values["roc_auc"] = float(roc_auc_score(labels, positive_probabilities))
     return values
-       
 
 
 def _checkpoint_hash(directory: Path) -> str:
@@ -238,7 +250,12 @@ def train(
         shifted_logits = logits - logits.max(axis=-1, keepdims=True)
         probabilities = np.exp(shifted_logits)
         probabilities /= probabilities.sum(axis=-1, keepdims=True)
-        return _metric_values(prediction.label_ids, predictions, probabilities[:, 1], include_roc_auc="roc_auc" in spec["metrics"])
+        return _metric_values(
+            prediction.label_ids,
+            predictions,
+            probabilities[:, 1],
+            include_roc_auc="roc_auc" in spec["metrics"],
+        )
 
     checkpoint_root.mkdir(parents=True, exist_ok=True)
     temporary_root = Path(
@@ -374,7 +391,12 @@ def infer(
 
     mean_probabilities = (probability_sum / mc_passes).numpy()
     predictions = mean_probabilities.argmax(axis=-1)
-    all_metrics = _metric_values(labels, predictions, mean_probabilities[:, 1], include_roc_auc="roc_auc" in metrics)
+    all_metrics = _metric_values(
+        labels,
+        predictions,
+        mean_probabilities[:, 1],
+        include_roc_auc="roc_auc" in metrics,
+    )
     return {
         "metrics": {metric: all_metrics[metric] for metric in metrics},
         "infer_seed": infer_seed,
