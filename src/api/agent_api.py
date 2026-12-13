@@ -160,9 +160,16 @@ def agent_post_job(
     return stored
 
 
-@router.post("/experiments/{experiment_id}/decisions")
-def agent_post_decision(experiment_id: str, body: DecisionBody) -> dict[str, Any]:
-    return {"experiment_id": experiment_id, "stored": False}
+@router.post(
+    "/experiments/{experiment_id}/decisions",
+    deprecated=True,
+    responses={410: {"description": "Decision persistence has been removed."}},
+)
+def agent_post_decision(experiment_id: str, body: DecisionBody) -> None:
+    raise HTTPException(
+        status_code=410,
+        detail="Decision persistence is no longer supported.",
+    )
 
 
 @router.post("/experiments/{experiment_id}/complete")
