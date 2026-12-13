@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import os
 import secrets
 from typing import Any
@@ -12,6 +13,8 @@ from pydantic import BaseModel, Field
 from src.api.shared import load_manifest
 from src.db import agents as agents_db
 from src.db import connect, experiments
+
+logger = logging.getLogger(__name__)
 
 
 def agent_tokens() -> dict[str, str | None]:
@@ -160,18 +163,18 @@ def agent_post_job(
     return stored
 
 
-@router.post("/experiments/{experiment_id}/decisions")
+@router.post("/experiments/{experiment_id}/decisions", deprecated=True)
 def agent_post_decision(
     experiment_id: str,
     body: DecisionBody,
     owner: str | None = Depends(require_agent_token),
 ) -> dict[str, Any]:
-    """Append one ``decide()`` payload for auditing / resume."""
-    with connect() as connection:
-        deny_impersonation(owner, lease_holder(connection, experiment_id))
-        saved = experiments.save_decision(connection, experiment_id, body.payload)
-        connection.commit()
-    return saved
+    logger.warning(
+        "Deprecated /decisions call from %s for %s; update its agent bundle",
+        owner or "an unbound token",
+        experiment_id,
+    )
+    return {"experiment_id": experiment_id, "stored": False}
 
 
 @router.post("/experiments/{experiment_id}/complete")

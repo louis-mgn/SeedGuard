@@ -299,16 +299,10 @@ class SlurmAgent:
             log(f"{experiment_id} seed {seed} -> {result.get('status')}")
 
         def on_decision(decision: dict[str, Any]) -> None:
-            # Audit trail for decide(); also a cheap point to notice cancel / lost lease.
             if keeper.lost.is_set():
                 raise LeaseLost(experiment_id)
             if keeper.cancelled.is_set():
                 raise ExperimentCancelled(experiment_id)
-            _ = self.api.request(
-                "POST",
-                f"/agent/experiments/{experiment_id}/decisions",
-                {"payload": decision},
-            )
 
         def complete(status: str, stop_info: dict[str, Any] | None) -> None:
             _ = self.api.request(

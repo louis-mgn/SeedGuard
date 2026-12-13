@@ -10,13 +10,20 @@ ECR_SRC_REF="${SEEDGUARD_ECR_SRC_REF-ghcr.io/cosminraita/ecr/src:latest}"
 REGISTRY_AUTH="${SEEDGUARD_REGISTRY_AUTH:-$HOME/.docker/config.json}"
 RETRIES="${SEEDGUARD_PULL_RETRIES:-30}"
 
-if [ -t 2 ]; then PROGRESS=(-S); else PROGRESS=(-sS); fi
+if [ -t 2 ]; then
+    PROGRESS=(-S)
+else
+    PROGRESS=(-sS)
+fi
 
 registry_token() {
     local host="$1" repo="$2" basic
     local auth=()
-    basic="$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["auths"][sys.argv[2]]["auth"])' \
-        "$REGISTRY_AUTH" "$host" 2>/dev/null)" && auth=(-H "Authorization: Basic $basic")
+    basic="$(python3 -c '
+import json, sys
+print(json.load(open(sys.argv[1]))["auths"][sys.argv[2]]["auth"])
+' "$REGISTRY_AUTH" "$host" 2>/dev/null)" &&
+        auth=(-H "Authorization: Basic $basic")
     curl -fsS "${auth[@]}" "https://$host/token?scope=repository:$repo:pull" |
         python3 -c 'import json, sys; print(json.load(sys.stdin)["token"])'
 }
@@ -27,12 +34,14 @@ verified() {
 
 fetch_blob() {
     local host="$1" repo="$2" digest="$3" out="$4" token attempt have
+    local label
+    label="$(basename "$out")"
     for ((attempt = 1; attempt <= RETRIES; attempt++)); do
         if [ -s "$out" ] && verified "$digest" "$out"; then
             return 0
         fi
         if ! token="$(registry_token "$host" "$repo")"; then
-            echo "$(basename "$out"): no pull token (attempt $attempt/$RETRIES)" >&2
+            echo "$label: no pull token ($attempt/$RETRIES)" >&2
             sleep 10
             continue
         fi
@@ -42,12 +51,13 @@ fetch_blob() {
             --speed-limit 1024 --speed-time 60 "${PROGRESS[@]}" \
             -H "Authorization: Bearer $token" \
             "https://$host/v2/$repo/blobs/$digest" |
-            dd of="$out" bs=16M iflag=fullblock oflag=append conv=notrunc status=none; then
+            dd of="$out" bs=16M iflag=fullblock oflag=append \
+                conv=notrunc status=none; then
             verified "$digest" "$out" && return 0
-            echo "$(basename "$out"): checksum mismatch, starting over" >&2
+            echo "$label: checksum mismatch, starting over" >&2
             rm -f "$out"
         else
-            echo "$(basename "$out"): transfer dropped (attempt $attempt/$RETRIES), resuming" >&2
+            echo "$label: transfer dropped ($attempt/$RETRIES), resuming" >&2
             sleep 5
         fi
     done
@@ -59,7 +69,8 @@ sync_artifact() {
     local host="${ref%%/*}" path="${ref#*/}"
     local repo="${path%:*}" manifest layers layer_digest title part
     mkdir -p "$dir"
-    if ! oras manifest fetch --descriptor "$ref" > "$digest.next" 2>/dev/null ||
+    if ! oras manifest fetch --descriptor "$ref" \
+        > "$digest.next" 2>/dev/null ||
         ! manifest="$(oras manifest fetch "$ref" 2>/dev/null)"; then
         echo "$name unreachable"
         rm -f "$digest.next"
@@ -73,10 +84,10 @@ sync_artifact() {
 
     layers="$(python3 -c '
 import json, sys
-for layer in json.load(sys.stdin).get("layers", []):
-    title = layer.get("annotations", {}).get("org.opencontainers.image.title")
-    if title:
-        print(layer["digest"] + "\t" + title)
+key = "org.opencontainers.image.title"
+layers = json.load(sys.stdin).get("layers", [])
+titled = [x for x in layers if key in x.get("annotations", {})]
+print("\n".join(x["digest"] + "\t" + x["annotations"][key] for x in titled))
 ' <<< "$manifest")"
     if [ -z "$layers" ]; then
         rm -f "$digest.next"
