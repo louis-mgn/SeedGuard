@@ -371,7 +371,7 @@ def infer(
                 labels = torch.cat(pass_labels).numpy()
 
     mean_probabilities = (probability_sum / mc_passes).numpy()
-    predictions = mean_probabilities.argmax(dim=-1).numpy()
+    predictions = mean_probabilities.argmax(axis=-1).numpy()
     all_metrics = _metric_values(labels, predictions, mean_probabilities[:, 1])
     return {
         "metrics": {metric: all_metrics[metric] for metric in metrics},
