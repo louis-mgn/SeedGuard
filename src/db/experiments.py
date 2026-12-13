@@ -77,30 +77,6 @@ def create_experiment(
     }
 
 
-def get_decisions(connection: Any, experiment_id: str) -> list[dict[str, Any]] | None:
-    with connection.cursor() as cursor:
-        _ = cursor.execute(
-            """
-            SELECT decision_id::text, payload, created_at
-                FROM experiment_decisions
-                WHERE experiment_id = %s::uuid
-                ORDER BY created_at
-            """,
-            (experiment_id,),
-        )
-        decisions = [
-            {
-                "decision_id": did,
-                "payload": payload,
-                "created_at": created.isoformat() if created else None,
-            }
-            for did, payload, created in cursor.fetchall()
-        ]
-    if not decisions:
-        return None
-    return decisions
-
-
 def get_experiment(connection: Any, experiment_id: str) -> dict[str, Any] | None:
     """Join experiment + spec; parse ``stop_reason`` JSON into ``stop_info`` when possible."""
     with connection.cursor() as cursor:
@@ -397,26 +373,6 @@ def latest_experiment_jobs(connection: Any, experiment_id: str) -> list[dict[str
     for job in list_experiment_jobs(connection, experiment_id):
         latest[job["train_seed"]] = job  # rows are ordered by seed, attempt
     return [latest[seed] for seed in sorted(latest)]
-
-
-def save_decision(
-    connection: Any, experiment_id: str, payload: dict[str, Any]
-) -> dict[str, Any]:
-    """Append one decide() payload (always inserts; never overwrites)."""
-    with connection.cursor() as cursor:
-        cursor.execute(
-            """
-            INSERT INTO experiment_decisions (experiment_id, payload)
-            VALUES (%s::uuid, %s)
-            RETURNING decision_id::text, created_at
-            """,
-            (experiment_id, Jsonb(payload)),
-        )
-        decision_id, created_at = cursor.fetchone()
-    return {
-        "decision_id": decision_id,
-        "created_at": created_at.isoformat() if created_at else None,
-    }
 
 
 def complete_experiment(
