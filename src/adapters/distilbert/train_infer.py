@@ -291,7 +291,8 @@ def train(
         tokenizer.save_pretrained(model_dir)
 
         checkpoint_hash = _checkpoint_hash(model_dir)
-        checkpoint_path = checkpoint_root / checkpoint_hash
+        checkpoint_dir = checkpoint_root / checkpoint_hash
+        checkpoint_path = checkpoint_dir / "model"
         metadata = {
             "checkpoint_hash": checkpoint_hash,
             "split_hash": split_hash,
@@ -304,6 +305,7 @@ def train(
         if checkpoint_path.exists():
             shutil.rmtree(temporary_root)
         else:
+            checkpoint_dir.mkdir(parents=True, exist_ok=True)
             os.replace(model_dir, checkpoint_path)
             shutil.rmtree(temporary_root)
 

@@ -166,7 +166,7 @@ class DistilBertAdapter(Adapter):
         ARTIFACT_DIR.mkdir(parents=True, exist_ok=True)
         candidate = Path(checkpoint)
         if not candidate.is_absolute():
-            candidate = ARTIFACT_DIR / candidate
+            candidate = ARTIFACT_DIR / candidate / "model"
         checkpoint_path = candidate.resolve()
         if not checkpoint_path.is_relative_to(ARTIFACT_DIR.resolve()):
             raise ValueError(f"Checkpoint must be inside {ARTIFACT_DIR.resolve()}")

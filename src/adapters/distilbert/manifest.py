@@ -4,6 +4,7 @@ from src.adapters.base import Manifest
 
 MANIFEST = Manifest(
     name="distilbert",
+    dataset=("sst2"),
     backbones={
         "distilbert": {
             "library_model": "distilbert-base-uncased",
