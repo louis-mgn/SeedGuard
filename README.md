@@ -29,7 +29,12 @@ The configured pre-commit hook checks staged files. The commit-msg hook enforces
 
 Results are saved in Azure Postgres, so the database must be set up before you start the API (see [Database setup](#database-setup)).
 
-Copy `.env.example` → `.env` and set at least `SEEDGUARD_DB_PASSWORD` and `SEEDGUARD_AGENT_TOKEN`.
+Create a `.env` file in the repo root:
+
+```
+SEEDGUARD_DB_PASSWORD=<ask the team>
+SEEDGUARD_AGENT_TOKEN=<random token>
+```
 
 ### API + agent + dashboard
 
@@ -106,7 +111,7 @@ python -m agent.slurm_agent \
 SeedGuard uses a PostgreSQL database on Azure. The password must be set via .env
 
 1. Ask the team for the database password.
-2. Duplicate the .env.example file, rename it to .env and set the property password
+2. Set `SEEDGUARD_DB_PASSWORD` in `.env` (see [Run](#run)).
 3. Check that the connection works:
 
    ```bash
