@@ -1,0 +1,32 @@
+Bootstrap: docker
+From: python:3.10-slim
+
+# SeedGuard DistilBERT image; model weights and SST-2 are cached at runtime.
+
+%files
+    runner /app/runner
+    src /app/src
+
+%post
+    pip install --no-cache-dir --upgrade pip setuptools wheel
+    pip install --no-cache-dir torch==2.4.1 \
+        --index-url https://download.pytorch.org/whl/cu121 \
+        --extra-index-url https://pypi.org/simple
+    pip install --no-cache-dir \
+        "numpy<2" \
+        transformers==4.44.2 \
+        datasets==2.21.0 \
+        scikit-learn==1.5.2 \
+        accelerate==0.34.2 \
+        "pydantic>=2.14,<3" \
+        pyyaml
+
+%environment
+    export PYTHONPATH=/app
+    export PYTHONUNBUFFERED=1
+    export SEEDGUARD_ARTIFACTS="${SEEDGUARD_ARTIFACTS:-$HOME/artifacts}"
+    export HF_HOME="${HF_HOME:-$HOME/.cache/huggingface}"
+    export HF_DATASETS_CACHE="${HF_HOME}/datasets"
+
+%runscript
+    exec python -m runner.run "$@"

@@ -24,6 +24,7 @@ from src.spec.schema import Spec
 @dataclass(frozen=True)  # is read-only after implementation
 class Manifest:
     name: str
+    dataset: tuple
     backbones: dict  # {"BPR": {"library_model": "BPR", "allowed_params": {"embedding_size": 64, ...}}}
     valid_metrics: tuple
     stochastic_sources: dict  # {"split": [...], "train": [...], "infer": [...]}
@@ -42,6 +43,11 @@ class Manifest:
             raise ValueError(
                 f"Backbone {spec.backbone!r} not supported by "
                 f"{self.name!r}. Choose from {list(self.backbones)}"
+            )
+        if spec.dataset != self.dataset:
+            raise ValueError(
+                f"Dataset {spec.dataset!r} not supported for {self.name!r}"
+                f"Valid datasets: {list(self.dataset)}"
             )
         allowed = self.backbones[spec.backbone]["allowed_params"]
         unknown = sorted(set(spec.hyperparameters) - set(allowed))
