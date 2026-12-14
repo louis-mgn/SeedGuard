@@ -94,9 +94,7 @@ def config_form() -> dict:
 
         values["agent_id"] = agent_picker(values["adapter"], values["mode"])
 
-        values["dataset"] = st.selectbox(
-            "Dataset", list(manifest["dataset"]), key="dataset"
-        )
+        values["dataset"] = st.selectbox("Dataset", manifest["dataset"], key="dataset")
 
         values["metrics"] = st.multiselect(
             "Metrics", list(manifest["valid_metrics"]), key="metrics"
