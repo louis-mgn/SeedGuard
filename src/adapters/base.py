@@ -44,7 +44,7 @@ class Manifest:
                 f"Backbone {spec.backbone!r} not supported by "
                 f"{self.name!r}. Choose from {list(self.backbones)}"
             )
-        if spec.dataset != self.dataset:
+        if spec.dataset not in self.dataset:
             raise ValueError(
                 f"Dataset {spec.dataset!r} not supported for {self.name!r}"
                 f"Valid datasets: {list(self.dataset)}"

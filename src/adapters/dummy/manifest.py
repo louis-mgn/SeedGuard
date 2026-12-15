@@ -12,7 +12,7 @@ from src.adapters.base import Manifest
 
 MANIFEST = Manifest(
     name="dummy",
-    dataset=("synthethic"),
+    dataset=("synthetic",),
     backbones={
         "linear": {
             "library_model": "linear",
