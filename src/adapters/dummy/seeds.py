@@ -10,9 +10,9 @@ from __future__ import annotations
 
 import numpy as np
 
-
-def split_rng(split_seed: int):
-    return np.random.default_rng(np.random.SeedSequence(split_seed))
+# hardcoded split seed, since this stochastic source is not studied 
+def split_rng():
+    return np.random.default_rng(np.random.SeedSequence(67))
 
 
 def train_rngs(train_seed: int) -> dict:

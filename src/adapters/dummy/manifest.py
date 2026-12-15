@@ -26,7 +26,6 @@ MANIFEST = Manifest(
     },
     valid_metrics=("mse", "mae", "r2"),
     stochastic_sources={
-        "split": ["train/val/test partition"],
         "train": ["weight initialization", "mini-batch order"],
         "infer": ["Gaussian noise on weights at inference (MC sampling)"],
     },

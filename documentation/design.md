@@ -22,7 +22,7 @@ This table stores the high-level experiment configuration provided by the user v
 - stopping (jsonb): the parameters for the scheduler (to decide when to stop the training), comes from the adapter 
 - resources (jsonb): the parameters of the cluster nodes, also comes from the adpter. Used by the backend/runner to maximize the resources usage 
 - cancel_requested (boolean): allow to differentiate between cancelled experiments initiated by the user or by an error of the system 
-- lease_holder (text): agent id that is running the experiment "right now", set by the lease query. For instance, if agent A crashes, its leases expires (after heartbeat fails), agent B picks the experiment up. The real holder is B even though `target_agent` might have been A or NULL
+- lease_holder (text): agent id that is running the experiment "right now", set by the lease query. For instance, if agent A crashes, its leases expires (after heartbeat fails), agent B picks the experiment up. The real holder is B even though `target_agent` might have been A or NULL. This value stays when the experiment's status becomes "completed".
 - lease_expires_at (timestamptz): give the time until when the lease is valid, function heartbeat extends this period
 - stop_info (jsonb): never None, if there is no stopping activated then it will finish when all seeds are trained/evaluated and the reason will be `ran_all_listed_seeds`. 
 - target_agent(text): FK, links an experiment to the agent that runned its jobs, IMPORTANT NUANCE: is where the user wants the experiment to run, it doesn't change. That's the difference if the `lease_holder`. For instance, target_agent is NULL for "run anywhere".
@@ -46,7 +46,7 @@ This table represent an experiment, that is to say a run of a spec. It carries 3
 This table stores the output of individual training runs for specific training seeds. Inside `result_blob`, it also stores the evaluation of each infer seed for each training seed(=checkpoint). So, one row per finished training seed attempt. `result_blob` holds the runner's JSON unchanged, so the database never needs to know the adapter's metric names. That is what keeps it model-agnostic. Rows are append-only. 
 
 *agents*:
-- agent_id (text): unique identifier for the agent that defaults to  <user>@<hostname>
+- agent_id (text): unique identifier for the agent that defaults to  user@hostname
 - adapters (jsonb): a list of which adapters are used by this agent
 - checkpoints (jsonb): list of the checkpoints stored on this cluster (cluster equivalent to agent, because one agent lives on one cluster)
 - last_seen_at (timestamptz): last time called 
@@ -86,27 +86,153 @@ We could have implemented an adapter table, with an id, its name, its supported 
 We had an `experiment_decisions` table implemented but we chose to drop it in order to simplify a bit the system. Indeed we were already storing stop_info in `experiments` table, but it was not completely a duplication of data since we are now losing the logs of when there is no stopping (=the decision was to run).  
 Finally, we chose to use the jsonb type since most of the stored data under this type has several formats possible. And yet, it's worth bearing in mind that we could have normalized `resources`, `stopping`, `stop_info` (inside *experiments*) and `adapters`, `checkpoints` (inside *agents*).
 
-
+---
+---
+---
 ## Azure 
 
-Azure is a cloud service. In our project, we use it to host the backend and the database
+Azure is a cloud service. In our project, we use it to host the backend and the database. There is already a description of it in the report. 
 
 ## Key components 
 ### Agent 
 
-**Beware** : this is not an AI agent, it means : ""
+**Beware** : this is not an AI agent, in our case it means : "autonomous background daemon that acts as a bridge between the SeedGuard web platform and the SLURM cluster".
+
+A **daemon** is a background program that runs automatically without direct user control.
+
+It lives on the login node of the AI-LAB cluster. Once started (thanks to `watch.sh` running alongside it), it runs continuously in the background, periodically polling the SeedGuard API for queued jobs and automatically restarting itself if it crashes. The agent can only poll from the API, meaning that the backend on Azure can not push anything on the cluster.
+
+
+      
+![simplified_agent_interaction](./agent_simplified_sequence_uml.png)
+
+We can recap how the agent communicates with the following table: 
+
+| # | Channel | Who → whom | What |
+|---|---------|------------|------|
+| 1 | **HTTPS** | Agent → API | Lease, heartbeat, post results, complete (Bearer token) |
+| 2 | **Slurm CLI** | Agent → Slurm | `sbatch` / `sacct` / `scancel` — never from Azure |
+| 3 | **Shared FS** | Agent ↔ Runner | runner writes `seedN.json` |
+
+| File | Role |
+|------|------|
+| `src/scheduler/backends/base.py` | Backend protocol |
+| `src/scheduler/backends/process.py` | `LocalProcessBackend` — `python -m runner.run` per seed |
+| `src/scheduler/backends/slurm.py` | `SlurmBackend` — sbatch + singularity |
+| `src/scheduler/experiment.py` | Loop driven by `decide()` |
+| `agent/slurm_agent.py` | Lease / heartbeat / post / complete |
+
+
+leases whole experiments, runs the stopping loop, and submits Slurm jobs.
+
+Several agents, one per group member's cluster
 
 ### Adapters
+
+The precise description of the backbone models used is in the report. Here is only the overview of how this entity work. 
+
+New model family = new .sif + adapter + manifest. Agent code stays the same.
 
 ### Scheduler
 
 ### Runner 
 
+### API 
+
+It is only one API that we refactored into 2 files: one dashboard-facing and the other agent-facing so that the codebase is easier to understand. 
+
+#### Dashboard
+
+| Endpoint | Role |
+|----------|------|
+| `GET /adapters`, `GET /adapters/{name}` | Exists |
+| `POST /specs/validate` | Exists |
+| `POST /experiments` | **New:** spec + stopping → validate via **manifest** → `queued` → **202** `{experiment_id}` |
+| `GET /experiments`, `GET /experiments/{id}` | Status, decisions, stability |
+| `GET /experiments/{id}/jobs` | Seed matrix |
+| `POST /experiments/{id}/cancel` | Cancel flag for agent heartbeat |
+
+#### Agent (`Authorization: Bearer <token>`)
+
+| Endpoint | Role |
+|----------|------|
+| `POST /agent/experiments/lease` | Whole experiment + spec + stopping + resources, or **204** |
+| `POST /agent/experiments/{id}/heartbeat` | Refresh lease; may return cancel |
+| `POST /agent/experiments/{id}/jobs` | Runner JSON per seed (idempotent by attempt) |
+| `POST /agent/experiments/{id}/decisions` | Stopping decision after each batch |
+| `POST /agent/experiments/{id}/complete` | Final status + reason |
+
+### Dashboard 
+
+Runner → Run experiment: POST /experiments. Keep slurm_agent running or the experiment stays queued.
+Results: lists experiments and shows the seed matrix.
+
+---
+---
+---
 ## Architecture Schema
 
-## Workflow 
+Explain model-agnostic 
 
-## Singularity 
+Streamlit (the dashboard). It runs wherever you start streamlit run: your laptop, or a small server. It contains no logic and no secrets that matter. It talks only to the API over HTTPS: upload YAML, list experiments, poll for status, draw charts from GET /experiments/{id} and /jobs. If the dashboard host is down, nothing else is affected.
+
+API + Postgres (Azure). Stateless HTTP service plus the database. It validates specs (importing only manifests, never executors), stores everything, and holds the lease state. It never contacts the cluster. Its only knowledge of the cluster is what agents post.
+
+Agent (cluster login node). The only component that straddles both worlds. It needs outbound HTTPS to Azure, and local access to Slurm and the shared filesystem. It runs the stopping loop (decide), writes the spec file, submits jobs, polls sacct, reads result files, and posts them. It holds almost no state; on restart it rebuilds from the API's finished list, files on disk and Slurm job names.
+
+Slurm and GPU nodes. Slurm is the cluster's own scheduler; you don't run it. For each seed it starts singularity exec ... python -m runner.run. Inside the container: the runner loads the adapter named in the spec, which runs ECR as a subprocess, computes metrics and writes one JSON file. The node never contacts Azure or the agent.
+
+Shared filesystem. The only channel between agent and node: spec.yaml in, seedN.json out, plus logs and checkpoints.
+
+What lives where, by data type:
+
+| Data	             | Where     |
+| :----------------- | :-------- | 
+|Specs, experiments, results, decisions, ledger |	Postgres on Azure |
+|Spec file for a run, result JSON, logs |	Shared filesystem on the cluster |
+|Checkpoints (large)	| Shared filesystem on the cluster, referenced by hash |
+|Images (.sif) |	Shared filesystem on the cluster |
+|Manifests (rules, resources) | In the code; copied into experiments at creation |
+|Tokens	| Azure app settings and the agent's environment |
+
+
+6. One flow, end to end
+You upload a YAML in Streamlit. It parses it and calls POST /experiments.
+The API validates (spec, then manifest), inserts the specs row (or reuses the hash) and an experiments row with the manifest's rule and resources, status queued.
+The agent's next lease call (every ~30 s) claims it with a locking query and gets the spec, rule, resources and any finished seeds. Status becomes running.
+The agent calls decide(), posts the decision, writes spec.yaml, submits one sbatch per seed and polls.
+Each node runs the runner, which writes seedN.json and exits.
+The agent reads each file as it appears and posts it. The API inserts an experiment_jobs row.
+When the batch is finished the agent runs decide() again: another batch, or stop.
+The agent posts complete, the API sets the final status, completed_at and stop_info.
+Streamlit, polling GET /experiments/{id}, shows the seed matrix and stability, and you can read the decisions that explain why it stopped.
+
+7. Things worth saying in your justification
+Immutability and snapshots make results auditable: spec by hash, the rule at the time, every attempt.
+The result blob keeps the system model-agnostic: a new adapter needs no schema change.
+Leases make a dead agent recoverable without an operator.
+Idempotent writes via the unique key make network retries safe.
+Pull-based agent means the cluster stays closed to inbound traffic.
+
+
+Cloud holds experiments and results; a login-node agent pulls work, decides how many seeds to run, and launches one containerized SeedGuard runner job per seed — adapters never talk to Slurm or Azure.
+
+
+---
+---
+---
+## Workflow 
+### Life cycle of an experiment 
+
+Lifecycle: queued → lease → running → completed | failed | cancelled; lease expiry without heartbeat → back to queued.
+
+queued ──lease──► running ──complete──► completed | failed
+   ▲                 │  └─cancel flag──► cancelled
+   └─lease expires───┘   (no heartbeat)
+
+
+## AI-Lab & Singularity 
+### Singularity
 
 Singularity is a container platform. We build containers using Singularity from definition file (`.def`), and then run them on AI-LAB, the university clusters.
 AS already mentionned in the report, we use it so that it's scalable (software portable and reproducible). 
@@ -115,11 +241,44 @@ Since we use multiple agents, we need reproducible, verifiable and production-qu
 
 Several entities are coded inside images: 
 - the adapters (dummy, ecr...)
-- 
+
+As described in the Security part, Singularity also contributes to make our system more secure.
+
+### AI-Lab
+
+AI-LAB is a high-performance computing platform designed specifically for students at Aalborg University. It provides access to (allegedly) powerful GPUs and computing resources for:
+- Training machine learning models
+- Running deep learning experiments
+- Processing large datasets
+- Conducting research simulations
+
+There is a front-end (login) node (`ailab-fe01`). It is used to download files, edit scripts, and run lightweight background managers. There are also compute nodes (with GPU)(`ailab-l4-*`). **The agent is running continously on the login node**. It polls the SeedGuard backend for experiments, and whenever a training or evaluation job arrives, the agent automatically submits a SLURM job (sbatch) to run the heavy work on a compute node 
+
+Slurm is a job scheduling system that:
+- Manages resources: Allocates CPUs, GPUs, and memory to your jobs
+- Queues jobs: Organizes jobs when resources are busy
+- Ensures fairness: Prevents any single user from monopolizing resources
+
+AI-LAB offers two methods for running jobs:
+- srun - Interactive jobs for testing and debugging
+- sbatch - Batch jobs for longer computations
+
+So, the agent receives a training or evaluation job from SeedGuard API, it looks up the corresponding image path  (pulled beforehand). Then the agent generates and submits a SLURM batch Script to the compute queue. SLURM allocates a compte node with GPU, the job starts the container so the code runs inside container's environment while saving checkpoints back in a Ceph storage mounted on the cluster. 
+
+Ceph is a free, open-source software-defined storage platform that combines object, block, and file storage into a single distributed cluster on standard hardware
+
+#### A quick word about the setup (=what lives on the cluster)
+
+We use GitHub Container Registry (ghcr.io), coupled with ORAS (OCI Registry As Storage) that treats GHCR like a general-purpose artifact server. It allows us to push and pull arbitrary files like `.sif` container files, `.tar.gz` archives... instead of standard Docker layers. 
+
+This replaces the necessity to clone our repo on the cluster (that is not good practice). Instead, we package agent script, training source code, and pre-built container (`.sif` files) into versioned OCI artifacts on `ghcr.io`. Since the GHCR packages are private, `oras login` uses our GitHub Personal Access Token to authenticate and pull them directly onto the cluster. 
+
+With this setup, we are able to pull in `$HOME/agent-bundle` all the files, scripts of the repo that the agent needs to call, without having to clone the repo on the cluster. 
 
 
-As described in the Security part, Singularity also contributes to make our system more secure. 
-
+---
+---
+---
 ## 3 main axes 
 
 Recap the features implemented for each part of the project + various remarks (for instance what is lacking, ideas for potential further development)
