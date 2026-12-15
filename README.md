@@ -57,6 +57,7 @@ Get-Content .env | Where-Object { $_ -match '^SEEDGUARD_AGENT_TOKEN=' } | ForEac
 poetry run python -m agent.slurm_agent `
   --api http://127.0.0.1:8000 `
   --token $env:SEEDGUARD_AGENT_TOKEN `
+  --agent-id <your-agent-id> `
   --backend local `
   --workdir artifacts/agent-runs `
   --adapters dummy
@@ -98,6 +99,7 @@ export SEEDGUARD_AGENT_TOKEN=...
 python -m agent.slurm_agent \
   --api https://<azure-or-public-api> \
   --token "$SEEDGUARD_AGENT_TOKEN" \
+  --agent-id <your-agent-id> \
   --backend slurm \
   --image dummy=$HOME/dummy.sif \
   --workdir $HOME/sg-runs \
