@@ -134,10 +134,15 @@ It is the tamper-evident logbook. Every run is written as an entry that contains
 
 A ledger entry records the adapter name, the library version (model used), the git commit, and the container image digest, through the `fingerprint()` method of the adapter.
 
-The database writer in `src/db/ledger.py` appends a SHA-256 hash-chained entry
-when a new experiment job result is saved. The job result and ledger entry share
-one database transaction; duplicate job submissions do not add another entry.
-Entries are not signed or externally anchored yet.
+The runner captures adapter provenance before starting a job and stores it in a
+versioned fingerprint envelope. If collection fails, the run continues with an
+explicit `unavailable` status and error. The database writer in
+`src/db/ledger.py` appends a SHA-256 hash-chained entry with the job result in
+the same transaction. Expired worker leases create a `LEASE_EXPIRED` event;
+because the worker may have died before reporting its active seed or fingerprint,
+those fields are marked unknown rather than recorded as a fabricated failed run.
+Duplicate job submissions do not add another entry. Entries are not signed or
+externally anchored yet.
 
 Example of an ledger entry format
 ```json

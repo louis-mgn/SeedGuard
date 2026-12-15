@@ -31,6 +31,7 @@ from psycopg.types.json import Jsonb
 
 from src.db.ledger import append_entry
 from src.db.specs import save_spec
+from src.provenance import fingerprint_snapshot, normalize_fingerprint
 
 DEFAULT_LEASE_SECONDS = 15 * 60
 
@@ -181,21 +182,9 @@ def lease_experiment(
     adapters = adapters or []
     reported = json.dumps(checkpoints or {})
 
-    with connection.cursor() as cursor:
-        cursor.execute(
-            """
-            UPDATE experiments
-               SET status = CASE WHEN cancel_requested THEN 'cancelled' ELSE 'queued' END,
-                   lease_holder = NULL,
-                   lease_expires_at = NULL,
-                   updated_at = %s
-             WHERE status = 'running'
-               AND lease_expires_at IS NOT NULL
-               AND lease_expires_at < %s
-            """,
-            (now, now),
-        )
+    _requeue_expired_leases(connection, now)
 
+    with connection.cursor() as cursor:
         adapter_clause = "AND s.adapter_name = ANY(%s)" if adapters else ""
         params: list[Any] = [
             agent_id,
@@ -249,6 +238,77 @@ def lease_experiment(
         # Results already stored by a previous lease holder, so the agent resumes.
         "jobs": latest_experiment_jobs(connection, detail["experiment_id"]),
     }
+
+
+def _requeue_expired_leases(connection: Any, now: datetime) -> None:
+    """Requeue expired work and log the worker loss without inventing a job result."""
+    with connection.cursor() as cursor:
+        cursor.execute(
+            """
+            SELECT e.experiment_id::text, e.lease_holder, e.lease_expires_at,
+                   e.cancel_requested, s.config_hash, s.adapter_name, s.backbone_name
+              FROM experiments e
+              JOIN specs s USING (spec_id)
+             WHERE e.status = 'running'
+               AND e.lease_expires_at IS NOT NULL
+               AND e.lease_expires_at < %s
+             FOR UPDATE OF e SKIP LOCKED
+            """,
+            (now,),
+        )
+        expired = cursor.fetchall()
+        for experiment_id, *_ in expired:
+            cursor.execute(
+                """
+                UPDATE experiments
+                   SET status = CASE
+                       WHEN cancel_requested THEN 'cancelled'
+                       ELSE 'queued'
+                   END,
+                       lease_holder = NULL,
+                       lease_expires_at = NULL,
+                       updated_at = %s
+                 WHERE experiment_id = %s::uuid
+                """,
+                (now, experiment_id),
+            )
+
+    for (
+        experiment_id,
+        lease_holder,
+        lease_expires_at,
+        cancel_requested,
+        config_hash,
+        adapter_name,
+        backbone_name,
+    ) in expired:
+        _ = append_entry(
+            connection,
+            "LEASE_EXPIRED",
+            {
+                "experiment_id": experiment_id,
+                "run": {"config_hash": config_hash, "status": "unknown"},
+                "lease": {
+                    "holder": lease_holder,
+                    "expired_at": (
+                        lease_expires_at.isoformat() if lease_expires_at else None
+                    ),
+                    "disposition": "cancelled" if cancel_requested else "requeued",
+                    "in_flight_job": "unknown",
+                },
+                "provenance": {
+                    "adapter": adapter_name,
+                    "backbone": backbone_name,
+                    "fingerprint": fingerprint_snapshot(
+                        adapter_name,
+                        backbone_name,
+                        error=RuntimeError(
+                            "worker lease expired before reporting its fingerprint"
+                        ),
+                    ),
+                },
+            },
+        )
 
 
 def heartbeat_experiment(
@@ -355,6 +415,9 @@ def save_experiment_job(
 
     result_metrics = result.get("metrics") or {}
     event_type = {"completed": "RUN", "failed": "FAILED"}.get(status, "JOB")
+    fingerprint = normalize_fingerprint(
+        result.get("fingerprint"), adapter_name, backbone_name
+    )
     _ = append_entry(
         connection,
         event_type,
@@ -372,7 +435,7 @@ def save_experiment_job(
             "provenance": {
                 "adapter": adapter_name,
                 "backbone": backbone_name,
-                "fingerprint": result.get("fingerprint") or {},
+                "fingerprint": fingerprint,
             },
             "results": {
                 "checkpoint_hash": result.get("checkpoint_hash"),

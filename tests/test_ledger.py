@@ -2,16 +2,20 @@ from __future__ import annotations
 
 import hashlib
 import json
-from typing import Any
 import unittest
+from datetime import datetime, timezone
+from typing import Any
 from unittest.mock import patch
 
-from src.db.experiments import save_experiment_job
+from src.db.experiments import (
+    _requeue_expired_leases,
+    save_experiment_job,
+)
 from src.db.ledger import GENESIS_HASH, append_entry
 
 
 class _Cursor:
-    def __init__(self, rows: list[Any]):
+    def __init__(self, rows: Any):
         self.rows = iter(rows)
         self.queries = []
 
@@ -21,10 +25,13 @@ class _Cursor:
     def __exit__(self, *_args: Any):
         return False
 
-    def execute(self, query: Any, params: Any=None):
+    def execute(self, query: Any, params: Any = None):
         self.queries.append((query, params))
 
     def fetchone(self):
+        return next(self.rows)
+
+    def fetchall(self):
         return next(self.rows)
 
 
@@ -43,8 +50,8 @@ class AppendLedgerEntryTests(unittest.TestCase):
         entry = append_entry(connection, "RUN", {"train_seed": 2})
 
         insert_params = connection.cursor_instance.queries[2][1]
-        timestamp_text = insert_params[0].isoformat(timespec="microseconds").replace(
-            "+00:00", "Z"
+        timestamp_text = (
+            insert_params[0].isoformat(timespec="microseconds").replace("+00:00", "Z")
         )
         hash_input = {
             "event_type": "RUN",
@@ -52,15 +59,18 @@ class AppendLedgerEntryTests(unittest.TestCase):
             "prev_hash": GENESIS_HASH,
             "timestamp": timestamp_text,
         }
-        expected_hash = "sha256:" + hashlib.sha256(
-            json.dumps(
-                hash_input,
-                sort_keys=True,
-                separators=(",", ":"),
-                ensure_ascii=False,
-                allow_nan=False,
-            ).encode("utf-8")
-        ).hexdigest()
+        expected_hash = (
+            "sha256:"
+            + hashlib.sha256(
+                json.dumps(
+                    hash_input,
+                    sort_keys=True,
+                    separators=(",", ":"),
+                    ensure_ascii=False,
+                    allow_nan=False,
+                ).encode("utf-8")
+            ).hexdigest()
+        )
 
         self.assertEqual(entry["sequence_id"], 1)
         self.assertEqual(entry["entry_id"], "entry-id")
@@ -116,9 +126,31 @@ class SaveExperimentJobLedgerTests(unittest.TestCase):
         self.assertEqual(args[2]["run"]["config_hash"], "config-hash")
         self.assertEqual(args[2]["run"]["infer_seeds"], ["1"])
         self.assertEqual(
-            args[2]["provenance"]["fingerprint"]["dataset_hash"], "dataset-hash"
+            args[2]["provenance"]["fingerprint"]["details"]["dataset_hash"],
+            "dataset-hash",
         )
+        self.assertEqual(args[2]["provenance"]["fingerprint"]["status"], "available")
         self.assertEqual(args[2]["results"]["checkpoint_hash"], "checkpoint-hash")
+
+    def test_missing_worker_fingerprint_is_explicit(self):
+        connection = _Connection(
+            [None, ("job-id",), ("config-hash", "dummy", "linear")]
+        )
+
+        with patch("src.db.experiments.append_entry") as append:
+            _ = save_experiment_job(
+                connection,
+                "experiment-id",
+                train_seed=3,
+                attempt=1,
+                result={"status": "failed"},
+            )
+
+        fingerprint = append.call_args.args[2]["provenance"]["fingerprint"]
+        self.assertEqual(fingerprint["status"], "unavailable")
+        self.assertEqual(
+            fingerprint["error"]["message"], "worker did not report a fingerprint"
+        )
 
     def test_idempotent_job_submission_does_not_add_ledger_entry(self):
         connection = _Connection([("job-id", "completed")])
@@ -134,6 +166,36 @@ class SaveExperimentJobLedgerTests(unittest.TestCase):
 
         self.assertFalse(saved["stored"])
         append.assert_not_called()
+
+
+class ExpiredLeaseLedgerTests(unittest.TestCase):
+    def test_expired_lease_is_logged_as_unknown_work(self):
+        expired_at = datetime(2026, 12, 15, tzinfo=timezone.utc)
+        connection = _Connection(
+            [
+                [
+                    (
+                        "experiment-id",
+                        "agent-1",
+                        expired_at,
+                        False,
+                        "config-hash",
+                        "dummy",
+                        "linear",
+                    )
+                ]
+            ]
+        )
+
+        with patch("src.db.experiments.append_entry") as append:
+            _requeue_expired_leases(connection, expired_at)
+
+        append.assert_called_once()
+        event_type, payload = append.call_args.args[1:]
+        self.assertEqual(event_type, "LEASE_EXPIRED")
+        self.assertEqual(payload["lease"]["in_flight_job"], "unknown")
+        self.assertEqual(payload["lease"]["disposition"], "requeued")
+        self.assertEqual(payload["provenance"]["fingerprint"]["status"], "unavailable")
 
 
 if __name__ == "__main__":
