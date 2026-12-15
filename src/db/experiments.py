@@ -29,6 +29,7 @@ from typing import Any
 
 from psycopg.types.json import Jsonb
 
+from src.db.ledger import append_entry
 from src.db.specs import save_spec
 
 DEFAULT_LEASE_SECONDS = 15 * 60
@@ -341,6 +342,46 @@ def save_experiment_job(
             (experiment_id, train_seed, attempt, status, Jsonb(result)),
         )
         job_id = cursor.fetchone()[0]
+        cursor.execute(
+            """
+            SELECT s.config_hash, s.adapter_name, s.backbone_name
+              FROM experiments e
+              JOIN specs s ON s.spec_id = e.spec_id
+             WHERE e.experiment_id = %s::uuid
+            """,
+            (experiment_id,),
+        )
+        config_hash, adapter_name, backbone_name = cursor.fetchone()
+
+    result_metrics = result.get("metrics") or {}
+    event_type = {"completed": "RUN", "failed": "FAILED"}.get(status, "JOB")
+    _ = append_entry(
+        connection,
+        event_type,
+        {
+            "experiment_id": experiment_id,
+            "run": {
+                "job_id": job_id,
+                "config_hash": config_hash,
+                "train_seed": train_seed,
+                "attempt": attempt,
+                "split_seed": result.get("split_seed"),
+                "infer_seeds": list(result_metrics),
+                "status": status,
+            },
+            "provenance": {
+                "adapter": adapter_name,
+                "backbone": backbone_name,
+                "fingerprint": result.get("fingerprint") or {},
+            },
+            "results": {
+                "checkpoint_hash": result.get("checkpoint_hash"),
+                "split_hash": result.get("split_hash"),
+                "metrics": result_metrics,
+            },
+            "error": result.get("error"),
+        },
+    )
     return {"stored": True, "job_id": job_id, "status": status}
 
 

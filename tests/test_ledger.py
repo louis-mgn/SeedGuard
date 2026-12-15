@@ -1,0 +1,140 @@
+from __future__ import annotations
+
+import hashlib
+import json
+from typing import Any
+import unittest
+from unittest.mock import patch
+
+from src.db.experiments import save_experiment_job
+from src.db.ledger import GENESIS_HASH, append_entry
+
+
+class _Cursor:
+    def __init__(self, rows: list[Any]):
+        self.rows = iter(rows)
+        self.queries = []
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_args: Any):
+        return False
+
+    def execute(self, query: Any, params: Any=None):
+        self.queries.append((query, params))
+
+    def fetchone(self):
+        return next(self.rows)
+
+
+class _Connection:
+    def __init__(self, rows: Any):
+        self.cursor_instance = _Cursor(rows)
+
+    def cursor(self):
+        return self.cursor_instance
+
+
+class AppendLedgerEntryTests(unittest.TestCase):
+    def test_appends_genesis_entry_with_hash_of_stored_fields(self):
+        connection = _Connection([None, (1, "entry-id")])
+
+        entry = append_entry(connection, "RUN", {"train_seed": 2})
+
+        insert_params = connection.cursor_instance.queries[2][1]
+        timestamp_text = insert_params[0].isoformat(timespec="microseconds").replace(
+            "+00:00", "Z"
+        )
+        hash_input = {
+            "event_type": "RUN",
+            "payload": {"train_seed": 2},
+            "prev_hash": GENESIS_HASH,
+            "timestamp": timestamp_text,
+        }
+        expected_hash = "sha256:" + hashlib.sha256(
+            json.dumps(
+                hash_input,
+                sort_keys=True,
+                separators=(",", ":"),
+                ensure_ascii=False,
+                allow_nan=False,
+            ).encode("utf-8")
+        ).hexdigest()
+
+        self.assertEqual(entry["sequence_id"], 1)
+        self.assertEqual(entry["entry_id"], "entry-id")
+        self.assertEqual(entry["prev_hash"], GENESIS_HASH)
+        self.assertEqual(entry["current_hash"], expected_hash)
+        self.assertEqual(
+            connection.cursor_instance.queries[0][1], (0x5345454447554152,)
+        )
+
+    def test_chains_to_previous_entry(self):
+        connection = _Connection([("sha256:previous",), (2, "next-entry")])
+
+        entry = append_entry(connection, "FAILED", {"status": "failed"})
+
+        self.assertEqual(entry["prev_hash"], "sha256:previous")
+
+    def test_rejects_non_json_payload_before_database_access(self):
+        connection = _Connection([])
+
+        with self.assertRaises(ValueError):
+            _ = append_entry(connection, "RUN", {"metric": float("nan")})
+
+        self.assertEqual(connection.cursor_instance.queries, [])
+
+
+class SaveExperimentJobLedgerTests(unittest.TestCase):
+    def test_new_job_adds_one_ledger_entry_with_run_provenance(self):
+        connection = _Connection(
+            [None, ("job-id",), ("config-hash", "dummy", "linear")]
+        )
+        result = {
+            "status": "completed",
+            "split_seed": 4,
+            "metrics": {"1": {"mse": 0.2}},
+            "checkpoint_hash": "checkpoint-hash",
+            "split_hash": "split-hash",
+            "fingerprint": {"dataset_hash": "dataset-hash"},
+        }
+
+        with patch("src.db.experiments.append_entry") as append:
+            saved = save_experiment_job(
+                connection,
+                "experiment-id",
+                train_seed=3,
+                attempt=1,
+                result=result,
+            )
+
+        self.assertTrue(saved["stored"])
+        append.assert_called_once()
+        args = append.call_args.args
+        self.assertEqual(args[1], "RUN")
+        self.assertEqual(args[2]["run"]["config_hash"], "config-hash")
+        self.assertEqual(args[2]["run"]["infer_seeds"], ["1"])
+        self.assertEqual(
+            args[2]["provenance"]["fingerprint"]["dataset_hash"], "dataset-hash"
+        )
+        self.assertEqual(args[2]["results"]["checkpoint_hash"], "checkpoint-hash")
+
+    def test_idempotent_job_submission_does_not_add_ledger_entry(self):
+        connection = _Connection([("job-id", "completed")])
+
+        with patch("src.db.experiments.append_entry") as append:
+            saved = save_experiment_job(
+                connection,
+                "experiment-id",
+                train_seed=3,
+                attempt=1,
+                result={"status": "completed"},
+            )
+
+        self.assertFalse(saved["stored"])
+        append.assert_not_called()
+
+
+if __name__ == "__main__":
+    _ = unittest.main()
