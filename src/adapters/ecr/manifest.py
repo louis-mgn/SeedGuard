@@ -6,6 +6,7 @@ from src.adapters.base import Manifest
 
 MANIFEST = Manifest(
     name="ecr",
+    dataset=("redial",),
     backbones={
         "ecr": {
             "library_model": "ecr",

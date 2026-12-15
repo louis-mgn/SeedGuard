@@ -20,7 +20,9 @@ if st.button(
     "Run experiment",
     type="primary",
     width="stretch",
-    disabled=not values["dataset"] or not values["metrics"],
+    disabled=not values["dataset"]
+    or not values["metrics"]
+    or (values["mode"] == "evaluate" and not values.get("agent_id")),
 ):
     try:
         config = form.build_config(values)
@@ -32,7 +34,7 @@ if st.button(
         st.stop()
 
     try:
-        experiment_id = api.queue_experiment(config)
+        experiment_id = api.queue_experiment(config, values.get("agent_id"))
     except RuntimeError as error:
         st.error(str(error))
         st.stop()

@@ -99,6 +99,9 @@ with st.container(horizontal=True):
         f"{progress['completed']} of {progress['total']} jobs done",
         color=color.get(status, "gray"),
     )
+    agent = detail.get("lease_holder") or detail.get("target_agent")
+    if agent:
+        st.badge(agent, color="gray", icon=":material/dns:")
 
 if is_developer and detail.get("stop_info"):
     st.caption(f"stop_info: `{detail['stop_info']}`")

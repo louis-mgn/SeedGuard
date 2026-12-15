@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import argparse
+import getpass
 import json
 import os
+import socket
 import sys
 import threading
 import time
@@ -17,6 +19,10 @@ from src.scheduler.backends.slurm import SlurmBackend
 from src.scheduler.experiment import run_experiment
 from src.spec.checkpoints import from_glob
 from src.spec.schema import Spec
+
+
+def default_agent_id() -> str:
+    return f"{getpass.getuser()}@{socket.gethostname()}"
 
 
 def log(message: str) -> None:
@@ -159,10 +165,11 @@ def build_backend(
             f"No --image for adapter {adapter!r}. Pass --image {adapter}=/path/to.sif"
         )
     resources = resources or {}
+    gpus = resources.get("gpus", 1)
     # Map API ``resources`` JSON into sbatch flags; fall back to a small GPU job.
     sbatch_args = []
-    if resources.get("gpus"):
-        sbatch_args.append(f"--gres=gpu:{resources['gpus']}")
+    if gpus:
+        sbatch_args.append(f"--gres=gpu:{gpus}")
     if "mem" in resources:
         sbatch_args.append(f"--mem={resources['mem']}")
     if "time" in resources:
@@ -175,6 +182,7 @@ def build_backend(
         project_dir=project_dir,
         sif=sif,
         sbatch_args=sbatch_args,
+        nv=bool(gpus),
         binds=[f"{project_dir}:{project_dir}"] if project_dir else [],
         env={"PYTHONPATH": str(project_dir)} if project_dir else {},
         experiment_id=experiment_id,
@@ -291,16 +299,10 @@ class SlurmAgent:
             log(f"{experiment_id} seed {seed} -> {result.get('status')}")
 
         def on_decision(decision: dict[str, Any]) -> None:
-            # Audit trail for decide(); also a cheap point to notice cancel / lost lease.
             if keeper.lost.is_set():
                 raise LeaseLost(experiment_id)
             if keeper.cancelled.is_set():
                 raise ExperimentCancelled(experiment_id)
-            _ = self.api.request(
-                "POST",
-                f"/agent/experiments/{experiment_id}/decisions",
-                {"payload": decision},
-            )
 
         def complete(status: str, stop_info: dict[str, Any] | None) -> None:
             _ = self.api.request(
@@ -372,9 +374,7 @@ def main(argv: list[str] | None = None) -> int:
         default=os.environ.get("SEEDGUARD_AGENT_TOKEN", ""),
         help="Bearer token (or SEEDGUARD_AGENT_TOKEN)",
     )
-    _ = parser.add_argument(
-        "--agent-id", default=os.environ.get("COMPUTERNAME", "agent-1")
-    )
+    _ = parser.add_argument("--agent-id", default=default_agent_id())
     _ = parser.add_argument(
         "--adapters",
         default="dummy",
