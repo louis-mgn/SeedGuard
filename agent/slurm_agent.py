@@ -1,10 +1,8 @@
 from __future__ import annotations
 
 import argparse
-import getpass
 import json
 import os
-import socket
 import sys
 import threading
 import time
@@ -19,10 +17,6 @@ from src.scheduler.backends.slurm import SlurmBackend
 from src.scheduler.experiment import run_experiment
 from src.spec.checkpoints import from_glob
 from src.spec.schema import Spec
-
-
-def default_agent_id() -> str:
-    return f"{getpass.getuser()}@{socket.gethostname()}"
 
 
 def log(message: str) -> None:
@@ -374,7 +368,7 @@ def main(argv: list[str] | None = None) -> int:
         default=os.environ.get("SEEDGUARD_AGENT_TOKEN", ""),
         help="Bearer token (or SEEDGUARD_AGENT_TOKEN)",
     )
-    _ = parser.add_argument("--agent-id", default=default_agent_id())
+    _ = parser.add_argument("--agent-id", required=True)
     _ = parser.add_argument(
         "--adapters",
         default="dummy",
