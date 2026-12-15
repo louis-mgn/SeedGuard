@@ -134,6 +134,11 @@ It is the tamper-evident logbook. Every run is written as an entry that contains
 
 A ledger entry records the adapter name, the library version (model used), the git commit, and the container image digest, through the `fingerprint()` method of the adapter.
 
+The database writer in `src/db/ledger.py` appends a SHA-256 hash-chained entry
+when a new experiment job result is saved. The job result and ledger entry share
+one database transaction; duplicate job submissions do not add another entry.
+Entries are not signed or externally anchored yet.
+
 Example of an ledger entry format
 ```json
 {
