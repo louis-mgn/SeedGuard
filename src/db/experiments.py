@@ -56,6 +56,13 @@ def create_experiment(
     spec_id, _legacy_name = save_spec(connection, config)
     with connection.cursor() as cursor:
         cursor.execute(
+            "SELECT config_hash FROM specs WHERE spec_id = %s",
+            (spec_id,),
+        )
+        config_hash = cursor.fetchone()[0]
+
+    with connection.cursor() as cursor:
+        cursor.execute(
             """
             INSERT INTO experiments
                    (spec_id, status, stopping, resources, target_agent, updated_at)
@@ -71,6 +78,19 @@ def create_experiment(
             ),
         )
         experiment_id, status, created_at = cursor.fetchone()
+    _ = append_entry(
+        connection,
+        "EXPERIMENT_PREREGISTERED",
+        {
+            "experiment_id": experiment_id,
+            "spec_id": str(spec_id),
+            "config_hash": config_hash,
+            "spec": config,
+            "target_agent": target_agent,
+            "status": status,
+            "created_at": created_at.isoformat() if created_at else None,
+        },
+    )
     return {
         "experiment_id": experiment_id,
         "spec_id": str(spec_id),
@@ -309,6 +329,17 @@ def _requeue_expired_leases(connection: Any, now: datetime) -> None:
                 },
             },
         )
+        if cancel_requested:
+            _ = append_entry(
+                connection,
+                "EXPERIMENT_CANCELLED",
+                {
+                    "experiment_id": experiment_id,
+                    "status": "cancelled",
+                    "source": "lease_expiry",
+                    "last_lease_holder": lease_holder,
+                },
+            )
 
 
 def heartbeat_experiment(
@@ -347,7 +378,8 @@ def heartbeat_experiment(
 def request_cancel(connection: Any, experiment_id: str) -> bool:
     """Queued → cancelled at once; running → flag the agent sees on heartbeat.
 
-    Returns False if the experiment is already terminal (or unknown).
+    Logs the cancellation request, and logs a terminal event if queued work is
+    cancelled immediately. Returns False for unknown or already-terminal work.
     """
     with connection.cursor() as cursor:
         cursor.execute(
@@ -358,11 +390,35 @@ def request_cancel(connection: Any, experiment_id: str) -> bool:
                    updated_at = %s
              WHERE experiment_id = %s::uuid
                AND status IN ('queued', 'running')
-         RETURNING experiment_id
+         RETURNING status, lease_holder
             """,
             (_utcnow(), experiment_id),
         )
-        return cursor.fetchone() is not None
+        row = cursor.fetchone()
+    if row is None:
+        return False
+    status, lease_holder = row
+    _ = append_entry(
+        connection,
+        "CANCEL_REQUESTED",
+        {
+            "experiment_id": experiment_id,
+            "status": status,
+            "lease_holder": lease_holder,
+        },
+    )
+
+    if status == "cancelled":
+        _ = append_entry(
+            connection,
+            "EXPERIMENT_CANCELLED",
+            {
+                "experiment_id": experiment_id,
+                "status": "cancelled",
+                "source": "cancel_request",
+            },
+        )
+    return True
 
 
 def save_experiment_job(
@@ -372,6 +428,7 @@ def save_experiment_job(
     train_seed: int,
     attempt: int,
     result: dict[str, Any],
+    agent_id: str | None = None,
 ) -> dict[str, Any]:
     """Idempotent insert: same (experiment, seed, attempt) is a no-op keep."""
     status = str(result.get("status") or "unknown")
@@ -426,6 +483,7 @@ def save_experiment_job(
             "run": {
                 "job_id": job_id,
                 "config_hash": config_hash,
+                "agent_id": agent_id,
                 "train_seed": train_seed,
                 "attempt": attempt,
                 "split_seed": result.get("split_seed"),
@@ -485,6 +543,7 @@ def complete_experiment(
     *,
     status: str,
     stop_info: dict[str, Any] | None = None,
+    agent_id: str | None = None,
 ) -> bool:
     """Terminal update. Stores ``stop_info`` as JSON text in ``stop_reason``; clears lease."""
     if status not in {"completed", "failed", "cancelled"}:
@@ -507,4 +566,17 @@ def complete_experiment(
             """,
             (status, reason, _utcnow(), experiment_id),
         )
-        return cursor.fetchone() is not None
+        updated = cursor.fetchone() is not None
+    if not updated:
+        return False
+    _ = append_entry(
+        connection,
+        f"EXPERIMENT_{status.upper()}",
+        {
+            "experiment_id": experiment_id,
+            "status": status,
+            "stop_info": stop_info,
+            "agent_id": agent_id,
+        },
+    )
+    return True

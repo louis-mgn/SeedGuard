@@ -151,13 +151,15 @@ def agent_post_job(
 ) -> dict[str, Any]:
     """Store one train-seed result JSON (idempotent on experiment/seed/attempt)."""
     with connect() as connection:
-        deny_impersonation(owner, lease_holder(connection, experiment_id))
+        agent_id = lease_holder(connection, experiment_id)
+        deny_impersonation(owner, agent_id)
         stored = experiments.save_experiment_job(
             connection,
             experiment_id,
             train_seed=body.train_seed,
             attempt=body.attempt,
             result=body.result,
+            agent_id=agent_id,
         )
         connection.commit()
     return stored
@@ -185,12 +187,14 @@ def agent_complete(
 ) -> dict[str, Any]:
     """Mark the experiment terminal and clear the lease."""
     with connect() as connection:
-        deny_impersonation(owner, lease_holder(connection, experiment_id))
+        agent_id = lease_holder(connection, experiment_id)
+        deny_impersonation(owner, agent_id)
         ok = experiments.complete_experiment(
             connection,
             experiment_id,
             status=body.status,
             stop_info=body.stop_info,
+            agent_id=agent_id,
         )
         if not ok:
             raise HTTPException(status_code=409, detail="Experiment already finished.")

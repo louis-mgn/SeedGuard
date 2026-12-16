@@ -9,6 +9,9 @@ from unittest.mock import patch
 
 from src.db.experiments import (
     _requeue_expired_leases,
+    complete_experiment,
+    create_experiment,
+    request_cancel,
     save_experiment_job,
 )
 from src.db.ledger import GENESIS_HASH, append_entry
@@ -117,6 +120,7 @@ class SaveExperimentJobLedgerTests(unittest.TestCase):
                 train_seed=3,
                 attempt=1,
                 result=result,
+                agent_id="agent-1",
             )
 
         self.assertTrue(saved["stored"])
@@ -124,6 +128,7 @@ class SaveExperimentJobLedgerTests(unittest.TestCase):
         args = append.call_args.args
         self.assertEqual(args[1], "RUN")
         self.assertEqual(args[2]["run"]["config_hash"], "config-hash")
+        self.assertEqual(args[2]["run"]["agent_id"], "agent-1")
         self.assertEqual(args[2]["run"]["infer_seeds"], ["1"])
         self.assertEqual(
             args[2]["provenance"]["fingerprint"]["details"]["dataset_hash"],
@@ -196,6 +201,114 @@ class ExpiredLeaseLedgerTests(unittest.TestCase):
         self.assertEqual(payload["lease"]["in_flight_job"], "unknown")
         self.assertEqual(payload["lease"]["disposition"], "requeued")
         self.assertEqual(payload["provenance"]["fingerprint"]["status"], "unavailable")
+
+    def test_expired_cancelled_lease_logs_terminal_event(self):
+        expired_at = datetime(2026, 12, 15, tzinfo=timezone.utc)
+        connection = _Connection(
+            [
+                [
+                    (
+                        "experiment-id",
+                        "agent-1",
+                        expired_at,
+                        True,
+                        "config-hash",
+                        "dummy",
+                        "linear",
+                    )
+                ]
+            ]
+        )
+
+        with patch("src.db.experiments.append_entry") as append:
+            _requeue_expired_leases(connection, expired_at)
+
+        self.assertEqual(
+            [call.args[1] for call in append.call_args_list],
+            ["LEASE_EXPIRED", "EXPERIMENT_CANCELLED"],
+        )
+        terminal_payload = append.call_args_list[1].args[2]
+        self.assertEqual(terminal_payload["source"], "lease_expiry")
+        self.assertEqual(terminal_payload["last_lease_holder"], "agent-1")
+
+
+class ExperimentLifecycleLedgerTests(unittest.TestCase):
+    def test_create_experiment_preregisters_spec(self):
+        created_at = datetime(2026, 12, 15, tzinfo=timezone.utc)
+        connection = _Connection(
+            [("config-hash",), ("experiment-id", "queued", created_at)]
+        )
+        config = {"adapter": "dummy", "backbone": "linear", "dataset": "tiny"}
+
+        with (
+            patch("src.db.experiments.save_spec", return_value=("spec-id", "legacy")),
+            patch("src.db.experiments.append_entry") as append,
+        ):
+            created = create_experiment(
+                connection,
+                config,
+                target_agent="agent-1",
+            )
+
+        self.assertEqual(created["experiment_id"], "experiment-id")
+        append.assert_called_once()
+        event_type, payload = append.call_args.args[1:]
+        self.assertEqual(event_type, "EXPERIMENT_PREREGISTERED")
+        self.assertEqual(payload["spec_id"], "spec-id")
+        self.assertEqual(payload["config_hash"], "config-hash")
+        self.assertEqual(payload["spec"], config)
+        self.assertEqual(payload["target_agent"], "agent-1")
+
+    def test_running_cancel_logs_request_without_terminal_event(self):
+        connection = _Connection([("running", "agent-1")])
+
+        with patch("src.db.experiments.append_entry") as append:
+            self.assertTrue(request_cancel(connection, "experiment-id"))
+
+        append.assert_called_once()
+        event_type, payload = append.call_args.args[1:]
+        self.assertEqual(event_type, "CANCEL_REQUESTED")
+        self.assertEqual(payload["lease_holder"], "agent-1")
+        self.assertEqual(payload["status"], "running")
+
+    def test_queued_cancel_logs_request_and_terminal_event(self):
+        connection = _Connection([("cancelled", None)])
+
+        with patch("src.db.experiments.append_entry") as append:
+            self.assertTrue(request_cancel(connection, "experiment-id"))
+
+        self.assertEqual(
+            [call.args[1] for call in append.call_args_list],
+            ["CANCEL_REQUESTED", "EXPERIMENT_CANCELLED"],
+        )
+
+    def test_cancel_of_terminal_or_unknown_experiment_logs_nothing(self):
+        connection = _Connection([None])
+
+        with patch("src.db.experiments.append_entry") as append:
+            self.assertFalse(request_cancel(connection, "experiment-id"))
+
+        append.assert_not_called()
+
+    def test_terminal_transition_is_logged(self):
+        connection = _Connection([("experiment-id",)])
+
+        with patch("src.db.experiments.append_entry") as append:
+            self.assertTrue(
+                complete_experiment(
+                    connection,
+                    "experiment-id",
+                    status="completed",
+                    stop_info={"reason": "finished"},
+                    agent_id="agent-1",
+                )
+            )
+
+        append.assert_called_once()
+        event_type, payload = append.call_args.args[1:]
+        self.assertEqual(event_type, "EXPERIMENT_COMPLETED")
+        self.assertEqual(payload["agent_id"], "agent-1")
+        self.assertEqual(payload["stop_info"], {"reason": "finished"})
 
 
 if __name__ == "__main__":

@@ -138,11 +138,14 @@ The runner captures adapter provenance before starting a job and stores it in a
 versioned fingerprint envelope. If collection fails, the run continues with an
 explicit `unavailable` status and error. The database writer in
 `src/db/ledger.py` appends a SHA-256 hash-chained entry with the job result in
-the same transaction. Expired worker leases create a `LEASE_EXPIRED` event;
-because the worker may have died before reporting its active seed or fingerprint,
-those fields are marked unknown rather than recorded as a fabricated failed run.
-Duplicate job submissions do not add another entry. Entries are not signed or
-externally anchored yet.
+the same transaction. Experiment creation records the spec and config hash as
+`EXPERIMENT_PREREGISTERED`; job entries include the responsible agent. Cancellation
+requests and terminal experiment states are logged, including queued experiments
+cancelled immediately and running experiments cancelled after lease expiry.
+Expired worker leases create a `LEASE_EXPIRED` event; because the worker may have
+died before reporting its active seed or fingerprint, those fields are marked
+unknown rather than recorded as a fabricated failed run. Duplicate job submissions
+do not add another entry. Entries are not signed or externally anchored yet.
 
 Example of an ledger entry format
 ```json
