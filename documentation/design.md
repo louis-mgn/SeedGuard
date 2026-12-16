@@ -127,6 +127,43 @@ leases whole experiments, runs the stopping loop, and submits Slurm jobs.
 
 Several agents, one per group member's cluster
 
+What the agent does, in order
+Lease an experiment. If none, sleep and retry.
+Freeze the spec to runs/<exp>/spec.yaml. The agent re-validates the spec itself and never trusts the API's payload.
+Run the stopping loop, which is the existing run_experiment driven by a SlurmBackend. For each batch:
+write one sbatch script per seed (job name sg-<exp>-seed<N>) and submit them all, which is what gives parallelism;
+poll sacct, and as each seed finishes, read seedN.json and post it to the API;
+when the whole batch is done, compute the stopping decision, post it, and either launch the next batch or stop.
+Heartbeat from a timer inside the polling loop; a cancel answer triggers scancel on all of this experiment's jobs.
+Complete: post the final status and the reason.
+Two details this needs that run_experiment doesn't have today: callbacks (on_seed_done, on_decision) so results reach the API as they arrive, not at the end, and resumability.
+Resumability matters because the agent will restart sometimes. The rule is that the loop derives its state from stored results, never from memory. On (re)lease the agent asks the API for the seeds already finished. It then looks for in-flight Slurm jobs by their sg-<exp>-seed<N> name and adopts them, and only then continues. The job naming is what makes adoption possible.
+
+
+agent: lease whole experiments, run decide() + a backend, post results.
+
+
+Role in the architecture
+------------------------
+Azure hosts the API + Postgres (control plane). This process runs on a laptop
+or AI-Lab *login node* (execution plane). It never trains models itself; it:
+
+
+1. Leases one queued experiment from the API (Bearer token).
+2. Builds a backend (local subprocess or Slurm + Singularity).
+3. Calls ``run_experiment`` which loops ``decide()`` → ``backend.run_batch``.
+4. Posts each seed result, each decision, heartbeats, then ``complete``.
+
+
+Does not import adapters. Leaves ``agent/slurm_agent.py`` (ECR-specific) unchanged.
+
+
+Claiming. The lease query sets lease_holder = 'ailab-login-1' and lease_expires_at = now() + 5 minutes, and flips status to running.
+Heartbeat. Every ~60 s the agent calls heartbeat, which pushes lease_expires_at forward. The WHERE lease_holder = <me> condition means only the owner can renew.
+Crash recovery. If the agent dies, heartbeats stop, lease_expires_at passes, and the next lease call sees status = 'running' AND lease_expires_at < now() and gives the experiment to an agent again.
+Protection against a zombie agent. Suppose agent A stalls (network cut for 10 minutes), its lease expires, and agent B takes over. When A wakes up and tries to post a result or heartbeat, the API checks lease_holder = 'A', finds it is now B, and answers 409 "lease lost". A then drops the experiment instead of two agents corrupting the same run. That check is the _owns function and the WHERE lease_holder = ... clauses in my code.
+
+
 ### Adapters
 
 The precise description of the backbone models used is in the report. Here is only the overview of how this entity work. 
@@ -135,11 +172,15 @@ New model family = new .sif + adapter + manifest. Agent code stays the same.
 
 ### Scheduler
 
+??? 
+
 ### Runner 
+???
+
 
 ### API 
 
-It is only one API that we refactored into 2 files: one dashboard-facing and the other agent-facing so that the codebase is easier to understand. 
+It is only one API that we refactored into 2 files: one dashboard-facing and the other agent-facing so that the codebase is easier to understand. (à vérifier !!)
 
 #### Dashboard
 
@@ -173,6 +214,12 @@ Results: lists experiments and shows the seed matrix.
 ## Architecture Schema
 
 Explain model-agnostic 
+
+Place	Process	What it does
+Azure (or any host the login node can reach)	FastAPI + Postgres	Queue, lease, heartbeat, store results. Does not train.
+Login node	python -m agent.slurm_agent --backend slurm	Leases work, calls decide(), submits and watches Slurm jobs, posts JSON.
+Compute node	sbatch → singularity exec → python -m runner.run	One train seed, all inference seeds, one seedN.json.
+
 
 Streamlit (the dashboard). It runs wherever you start streamlit run: your laptop, or a small server. It contains no logic and no secrets that matter. It talks only to the API over HTTPS: upload YAML, list experiments, poll for status, draw charts from GET /experiments/{id} and /jobs. If the dashboard host is down, nothing else is affected.
 
