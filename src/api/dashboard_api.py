@@ -120,7 +120,7 @@ def list_experiments() -> dict[str, Any]:
 
 @router.get("/experiments/{experiment_id}")
 def get_experiment(experiment_id: str) -> dict[str, Any]:
-    """Full experiment detail including posted jobs and decide() audit trail."""
+    """Full experiment detail including posted jobs."""
     with connect() as connection:
         detail = experiments.get_experiment(connection, experiment_id)
         if detail is None:

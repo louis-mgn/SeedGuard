@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import os
 import secrets
 from typing import Any
@@ -12,6 +13,8 @@ from pydantic import BaseModel, Field
 from src.api.shared import load_manifest
 from src.db import agents as agents_db
 from src.db import connect, experiments
+
+logger = logging.getLogger(__name__)
 
 
 def agent_tokens() -> dict[str, str | None]:

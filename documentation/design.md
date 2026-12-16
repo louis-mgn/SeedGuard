@@ -100,8 +100,7 @@ Azure is a cloud service. In our project, we use it to host the backend and the 
 
 A **daemon** is a background program that runs automatically without direct user control.
 
-It lives on the login node of the AI-LAB cluster. Once started (thanks to `watch.sh` running alongside it), it runs continuously in the background, periodically polling the SeedGuard API for queued jobs and automatically restarting itself if it crashes. The agent can only poll from the API, meaning that the backend on Azure can not push anything on the cluster.
-
+It lives on the login node of the AI-LAB cluster. Once started (also thanks to `watch.sh` running alongside it), it runs continuously in the background, periodically polling the SeedGuard API for queued jobs and automatically restarting itself if it crashes. The agent can only poll from the API, meaning that the backend on Azure can not push anything on the cluster. One agent leases whole experiments, runs the stopping loop, and submits Slurm jobs.
 
       
 ![simplified_agent_interaction](./agent_simplified_sequence_uml.png)
@@ -114,18 +113,7 @@ We can recap how the agent communicates with the following table:
 | 2 | **Slurm CLI** | Agent → Slurm | `sbatch` / `sacct` / `scancel` — never from Azure |
 | 3 | **Shared FS** | Agent ↔ Runner | runner writes `seedN.json` |
 
-| File | Role |
-|------|------|
-| `src/scheduler/backends/base.py` | Backend protocol |
-| `src/scheduler/backends/process.py` | `LocalProcessBackend` — `python -m runner.run` per seed |
-| `src/scheduler/backends/slurm.py` | `SlurmBackend` — sbatch + singularity |
-| `src/scheduler/experiment.py` | Loop driven by `decide()` |
-| `agent/slurm_agent.py` | Lease / heartbeat / post / complete |
-
-
-leases whole experiments, runs the stopping loop, and submits Slurm jobs.
-
-Several agents, one per group member's cluster
+We have several agents, one per group member's cluster. They all have the same functioning, it means that the system SeedGuard is able to run simultaneously several experiments. For the training mode, any available agent can be selected. However, for the evaluation mode the agent selection is filtered by the adapter. Indeed, some agent may have never trained a specific model, thus do not have checkpoints for this said model.   
 
 What the agent does, in order
 Lease an experiment. If none, sleep and retry.
@@ -163,6 +151,13 @@ Heartbeat. Every ~60 s the agent calls heartbeat, which pushes lease_expires_at 
 Crash recovery. If the agent dies, heartbeats stop, lease_expires_at passes, and the next lease call sees status = 'running' AND lease_expires_at < now() and gives the experiment to an agent again.
 Protection against a zombie agent. Suppose agent A stalls (network cut for 10 minutes), its lease expires, and agent B takes over. When A wakes up and tries to post a result or heartbeat, the API checks lease_holder = 'A', finds it is now B, and answers 409 "lease lost". A then drops the experiment instead of two agents corrupting the same run. That check is the _owns function and the WHERE lease_holder = ... clauses in my code.
 
+| File | Role |
+|------|------|
+| `src/scheduler/backends/base.py` | Backend protocol |
+| `src/scheduler/backends/process.py` | `LocalProcessBackend` — `python -m runner.run` per seed |
+| `src/scheduler/backends/slurm.py` | `SlurmBackend` — sbatch + singularity |
+| `src/scheduler/experiment.py` | Loop driven by `decide()` |
+| `agent/slurm_agent.py` | Lease / heartbeat / post / complete |
 
 ### Adapters
 
