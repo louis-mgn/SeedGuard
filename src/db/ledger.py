@@ -13,6 +13,30 @@ GENESIS_HASH = "0" * 64
 _LEDGER_LOCK_ID = 0x5345454447554152
 
 
+def latest_head(connection: Any) -> dict[str, Any] | None:
+    """Return the transaction-visible ledger head for internal checkpointing."""
+    with connection.cursor() as cursor:
+        cursor.execute(
+            """
+            SELECT sequence_id, current_hash, timestamp
+              FROM ledger_entries
+             ORDER BY sequence_id DESC
+             LIMIT 1
+            """
+        )
+        row = cursor.fetchone()
+    if row is None:
+        return None
+    sequence_id, current_hash, timestamp = row
+    return {
+        "sequence_id": sequence_id,
+        "current_hash": current_hash,
+        "timestamp": timestamp.astimezone(timezone.utc)
+        .isoformat(timespec="microseconds")
+        .replace("+00:00", "Z"),
+    }
+
+
 def _canonical_json(value: Any) -> str:
     return json.dumps(
         value,
