@@ -31,7 +31,7 @@ Results are saved in Azure Postgres, so the database must be set up before you s
 
 Copy `.env.example` → `.env` and set at least `SEEDGUARD_DB_PASSWORD` and `SEEDGUARD_AGENT_TOKEN`.
 
-### Option 2 (recommended): API + agent + dashboard
+### API + agent + dashboard
 
 Three processes. From the repo root on Windows (PowerShell):
 
@@ -70,13 +70,62 @@ API docs: http://127.0.0.1:8000/docs · Dashboard: http://127.0.0.1:8501
 
 1. Open **Runner**.
 2. Upload **`tests/dummy_linear.yaml`** (this is the config file to drop in).
-3. Leave **Queue for agent (Option 2)** selected; set stopping if you want.
-4. Click **Queue experiment**. The agent (terminal 2) must be running or status stays `queued`.
-5. Open **Results**, pick the experiment, click **Refresh** if needed.
-
-Legacy **Run now inside the API (sync)** still calls `POST /experiment/run` (no agent). Prefer Option 2 for the real pipeline.
+3. Pick the metrics and click **Run experiment**. The agent (terminal 2) must be running or status stays `queued`.
+4. Open **Results**, pick the experiment, click **Refresh** if needed.
 
 Full architecture and lab notes: [documentation/option2-guide.md](documentation/option2-guide.md).
+
+### Ledger signing and timestamp checkpoints
+
+The private GitHub repository stores signed ledger-head manifests and their
+OpenTimestamps proofs under `ledger-checkpoints/`. The workflow runs every 12
+hours and is also dispatched after cancellation, terminal completion, or lease
+recovery. The workflow commits checkpoint artifacts only; those commits do not
+deploy the API.
+
+Generate a signing key locally:
+
+```bash
+poetry run python scripts/generate_ledger_signing_key.py
+```
+
+The script prints a base64 private-key value and a public key. Add the private
+value to Azure Key Vault as a **secret** (not as a Key Vault cryptographic key):
+
+```bash
+az keyvault secret set \
+  --vault-name <vault-name> \
+  --name seedguard-ledger-signing-key \
+  --value '<base64-private-key>'
+```
+
+Do not commit the private key. The checkpoint workflow authenticates to Azure
+with GitHub Actions OIDC, retrieves the Key Vault secret at runtime, and uses
+it to sign the manifest. Configure these GitHub repository variables:
+`AZURE_CLIENT_ID`, `AZURE_TENANT_ID`, `AZURE_SUBSCRIPTION_ID`, and
+`SEEDGUARD_KEY_VAULT_NAME`. The default Key Vault secret name is
+`seedguard-ledger-signing-key`; override it with
+`SEEDGUARD_LEDGER_SIGNING_KEY_SECRET` if needed. Create a federated credential
+for this repository's workflow identity and grant that identity the
+**Key Vault Secrets User** role on the vault. No GitHub Actions secret is
+needed for the signing key.
+
+The workflow also needs `SEEDGUARD_DB_PASSWORD` as an Actions secret. Optional
+database connection settings can be supplied as Actions secrets with the
+matching `SEEDGUARD_DB_*` names.
+
+For event-triggered checkpoints, configure the Azure API app setting
+`SEEDGUARD_CHECKPOINT_GITHUB_TOKEN` with a fine-grained token limited to this
+repository and the Actions write permission. The API uses it only to dispatch
+the workflow; the workflow's built-in `GITHUB_TOKEN` writes checkpoint files.
+`SEEDGUARD_CHECKPOINT_REPOSITORY` and `SEEDGUARD_CHECKPOINT_REF` default to
+`louis-mgn/SeedGuard` and `main`.
+
+The GitHub Actions runner must be able to connect to the configured PostgreSQL
+host. If the database firewall blocks hosted runners, use an approved network
+configuration or a self-hosted runner rather than opening database access
+broadly. OpenTimestamps may initially create pending proofs; later workflow runs
+attempt to upgrade them. Ledger verification is not part of this implementation.
 
 ### What remains to test (Azure / Slurm / ECR)
 
@@ -131,7 +180,7 @@ poetry run python -m unittest tests.test_scheduler -v
 
 ## Dashboard
 
-Two pages: **Runner** (upload YAML → queue or sync run) and **Results** (seed matrix + stability).
+Two pages: **Runner** (upload YAML → queue an experiment) and **Results** (seed matrix + stability).
 
 - Config to upload for dummy: `tests/dummy_linear.yaml`
 - Remaining Azure / Slurm / ECR tests: [documentation/remaining-tests.md](documentation/remaining-tests.md)

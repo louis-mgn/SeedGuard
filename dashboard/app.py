@@ -17,8 +17,8 @@ st.logo(str(ASSETS / "wordmark.svg"), size="large")
 st.html(ASSETS / "style.css")
 
 pages = [
-    st.Page("pages/runner.py", title="Runner"),
-    st.Page("pages/results.py", title="Results"),
+    st.Page("views/runner.py", title="Runner"),
+    st.Page("views/results.py", title="Results"),
 ]
 page = st.navigation(pages)
 st.sidebar.caption(f"API: `{api.API_URL}`")

@@ -6,9 +6,8 @@ import unittest
 
 import pandas as pd
 
-from dashboard.export import build_case_study_pdf
+from dashboard import graphs, pdf_export
 from src.results import ExperimentResult
-from src.stats.dashboard import case_table, lead_vs_spread
 
 
 def job(unit, **metrics):
@@ -29,20 +28,46 @@ class CaseStudyExportTests(unittest.TestCase):
                 job(2, **{"1": {"mse": 0.30, "r2": 0.80}}),
             ],
         )
-        table = case_table(result, leads={"mse": 0.05})
-        chart = lead_vs_spread(result, leads={"mse": 0.05})
+        metrics = ["mse", "r2"]
+        leads = {"mse": 0.05}
+        baselines = {"mse": {"1": 0.05, "2": 0.20}}
+        table = graphs.seed_scores_table(result, metrics, leads)
+        figure = graphs.mean_of_d_chart(result, metrics, baselines)
+        self.assertIsNotNone(figure)
         matrix = pd.DataFrame.from_dict(result.matrix("mse"), orient="index")
-        pdf = build_case_study_pdf(
-            experiment_id=result.id,
-            status="completed",
-            case_table=table,
-            lead_vs_spread=chart,
-            seed_matrix=matrix,
-            stability=result.stability()["mse"],
-            metric="mse",
+        pdf = pdf_export.build_pdf(
+            result.id,
+            "completed",
+            matrix,
+            "mse",
+            result.stability()["mse"],
+            table,
+            figure,
         )
         self.assertTrue(pdf.startswith(b"%PDF"))
         self.assertGreater(len(pdf), 2000)
+
+    def test_lead_chart_pdf_without_baselines(self):
+        result = ExperimentResult(
+            "exp-abcd-1234",
+            [
+                job(1, **{"1": {"mse": 0.10}}),
+                job(2, **{"1": {"mse": 0.30}}),
+            ],
+        )
+        table = graphs.seed_scores_table(result, ["mse"], {"mse": 0.05})
+        figure = graphs.lead_vs_spread_chart(result, ["mse"], {"mse": 0.05})
+        matrix = pd.DataFrame.from_dict(result.matrix("mse"), orient="index")
+        pdf = pdf_export.build_pdf(
+            result.id,
+            "completed",
+            matrix,
+            "mse",
+            result.stability()["mse"],
+            table,
+            figure,
+        )
+        self.assertTrue(pdf.startswith(b"%PDF"))
 
 
 if __name__ == "__main__":

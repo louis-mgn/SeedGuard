@@ -1,6 +1,6 @@
-# SeedGuard Option 2 — How it works
+# SeedGuard — How it works
 
-This document explains the Option 2 architecture end to end: what each piece
+This document explains the architecture end to end: what each piece
 does, how data flows, and how to run a smoke test. For the build order and
 cluster checklist, see [seedguard-option2-team-plan.md](./seedguard-option2-team-plan.md).
 For AI-Lab Singularity quirks, see [ailab-singularity.md](./ailab-singularity.md).
@@ -9,12 +9,12 @@ Group checklist of what is still untested on Azure/Slurm/ECR:
 
 ---
 
-## 1. What Option 2 is
+## 1. What it is
 
 **Control plane** (Azure): FastAPI + Postgres. Accepts experiment YAML, stores
 queue/lease/results. Does **not** train models.
 
-**Execution plane** (your laptop or AI-Lab login node): the Option 2 agent.
+**Execution plane** (your laptop or AI-Lab login node): the agent.
 Leases experiments, decides which seeds to run, submits jobs, posts results.
 
 **Mode A**: each train seed is `python -m runner.run` inside a Singularity image
@@ -35,19 +35,15 @@ on a compute node (or a local subprocess for smoke tests). Adapters do not call
                               status=completed <------ |
 ```
 
-The older sync route `POST /experiment/run` still exists and trains inline.
-Option 2 does **not** replace it; it runs alongside (`src/api/main.py` mounts
-both).
-
 ---
 
 ## 2. Pieces and their jobs
 
 | Piece | Path | Job |
 |-------|------|-----|
-| Option 2 API | `src/api/option2.py` | Queue, lease, heartbeat, store jobs/decisions, complete/cancel |
+| API | `src/api/main.py` | Queue, lease, heartbeat, store jobs/decisions, complete/cancel |
 | DB helpers | `src/db/experiments.py` | SQL against live Azure `experiments` / `experiment_jobs` / `experiment_decisions` |
-| Agent | `agent/option2_agent.py` | HTTP client + lease loop; builds local or Slurm backend |
+| Agent | `agent/slurm_agent.py` | HTTP client + lease loop; builds local or Slurm backend |
 | Experiment loop | `src/scheduler/experiment.py` | `decide` → `backend.run_batch` until stop |
 | Decide | `src/scheduler/decide.py` | Pure function: next seed batch or stop (no I/O) |
 | Local backend | `src/scheduler/backends/process.py` | One `runner.run` subprocess per seed |
@@ -181,7 +177,7 @@ $created
 Terminal B — agent:
 
 ```powershell
-poetry run python -m agent.option2_agent `
+poetry run python -m agent.slurm_agent `
   --api http://127.0.0.1:8000 `
   --token $env:SEEDGUARD_AGENT_TOKEN `
   --backend local `
@@ -200,7 +196,7 @@ experiment status `completed` with stop at `max_seeds`.
 Same agent, Slurm backend, after `dummy.sif` exists on a shared path:
 
 ```bash
-python -m agent.option2_agent \
+python -m agent.slurm_agent \
   --api https://<azure-api> \
   --token "$SEEDGUARD_AGENT_TOKEN" \
   --backend slurm \
@@ -226,7 +222,7 @@ Notes:
 
 ## 8. Mode A vs Mode B (ECR)
 
-| | Mode A (Option 2) | Mode B (legacy) |
+| | Mode A | Mode B (legacy) |
 |--|-------------------|-----------------|
 | Who submits Slurm | Agent `SlurmBackend` | Adapter itself |
 | Where adapter runs | Inside container on GPU node | Often on login node |
@@ -281,14 +277,12 @@ $env:PYTHONPATH = "."
 poetry run streamlit run dashboard/app.py
 ```
 
-- **Runner → Queue for agent (Option 2):** `POST /experiments`, then polls status.
-  Keep `option2_agent` running or the experiment stays `queued`.
-- **Runner → Run now (legacy sync):** still calls `POST /experiment/run`.
-- **Results:** lists Option 2 experiments (and legacy sync ids), shows the seed matrix.
+- **Runner → Run experiment:** `POST /experiments`.
+  Keep `slurm_agent` running or the experiment stays `queued`.
+- **Results:** lists experiments and shows the seed matrix.
 
 ## 11. What is intentionally out of scope here
 
-- Option 3 (decide living in the cloud and pushing only seed jobs)
 - Full ECR production training until dummy Slurm E2E is green (Step 5 in the team plan)
 
 ---
@@ -296,9 +290,9 @@ poetry run streamlit run dashboard/app.py
 ## 12. File map (quick jump)
 
 ```
-agent/option2_agent.py          # lease loop + API client
+agent/slurm_agent.py          # lease loop + API client
 runner/run.py                   # one seed → JSON
-src/api/option2.py              # FastAPI routes
+src/api/main.py              # FastAPI routes
 src/db/experiments.py           # Postgres queue / lease / jobs
 src/scheduler/decide.py         # pure stopping / next batch
 src/scheduler/experiment.py     # decide + backend loop

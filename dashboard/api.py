@@ -4,8 +4,9 @@ import requests
 API_URL = os.environ.get("SEEDGUARD_API_URL", "http://127.0.0.1:8000")
 
 
-def queue_experiment(config: dict) -> str:
-    response = send_request("POST", "/experiments", body=config)
+def queue_experiment(config: dict, agent_id: str | None = None) -> str:
+    path = "/experiments" + (f"?agent_id={agent_id}" if agent_id else "")
+    response = send_request("POST", path, body=config)
     return response["experiment_id"]
 
 
@@ -18,9 +19,15 @@ def get_adapter(name: str) -> dict:
     return send_request("GET", "/adapters/" + name)
 
 
-def list_checkpoints(adapter: str) -> list[str]:
-    response = send_request("GET", "/adapters/" + adapter + "/checkpoints")
+def list_checkpoints(adapter: str, agent_id: str | None = None) -> list[str]:
+    path = "/adapters/" + adapter + "/checkpoints"
+    response = send_request("GET", path + (f"?agent_id={agent_id}" if agent_id else ""))
     return response["checkpoints"]
+
+
+def list_agents() -> list[dict]:
+    response = send_request("GET", "/agents")
+    return response["agents"]
 
 
 def list_experiments() -> list[dict]:

@@ -1,6 +1,4 @@
 [theme]
-# Locked dark appearance (no light/dark sections → no settings toggle).
-# Keep in sync with dashboard/assets/style.css and dashboard/graphs.py DARK.
 base = "dark"
 primaryColor = "#16a34a"
 backgroundColor = "#0e1117"

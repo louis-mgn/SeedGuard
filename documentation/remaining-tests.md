@@ -7,7 +7,7 @@ Branch: `fix/functional_slice`. Details: [option2-guide.md](./option2-guide.md),
 - [x] Azure Postgres connection (firewall IP + `.env`)
 - [x] API create → lease → complete (Step 1 smoke)
 - [x] Local agent + dummy (`--backend local`), stop at `max_seeds`
-- [x] Dashboard Option 2 queue + Results (upload `tests/dummy_linear.yaml`)
+- [x] Dashboard queue + Results (upload `tests/dummy_linear.yaml`)
 
 ## Still open
 
@@ -28,7 +28,7 @@ Same `.env` DB vars and `SEEDGUARD_AGENT_TOKEN` on that host.
 - [ ] Run:
 
 ```bash
-python -m agent.option2_agent \
+python -m agent.slurm_agent \
   --api https://<public-api> \
   --token "$SEEDGUARD_AGENT_TOKEN" \
   --backend slurm \

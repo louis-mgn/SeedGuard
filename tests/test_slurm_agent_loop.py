@@ -59,7 +59,7 @@ class ExperimentLoopTests(unittest.TestCase):
 
 
 class SlurmAgentTests(unittest.TestCase):
-    def test_run_one_posts_jobs_decisions_complete(self):
+    def test_run_one_posts_jobs_and_complete(self):
         posts: list[tuple[str, dict]] = []
 
         class FakeApi(ApiClient):
@@ -98,7 +98,7 @@ class SlurmAgentTests(unittest.TestCase):
             self.assertTrue(summary["stopped"])
             paths = [p for p, _ in posts]
             self.assertTrue(any(p.endswith("/jobs") for p in paths))
-            self.assertTrue(any(p.endswith("/decisions") for p in paths))
+            self.assertFalse(any(p.endswith("/decisions") for p in paths))
             self.assertTrue(any(p.endswith("/complete") for p in paths))
             complete_payload = [body for p, body in posts if p.endswith("/complete")][
                 -1

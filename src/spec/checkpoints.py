@@ -18,4 +18,9 @@ def available(adapter: str) -> list[str]:
 
 def from_glob(pattern: str) -> list[str]:
     expanded = os.path.expandvars(os.path.expanduser(pattern))
-    return sorted({Path(hit).parent.name for hit in glob.glob(expanded)})
+    return sorted(
+        {
+            Path(hit).name if Path(hit).is_file() else Path(hit).parent.name
+            for hit in glob.glob(expanded)
+        }
+    )

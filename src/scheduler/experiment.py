@@ -1,6 +1,6 @@
 """Backend-agnostic experiment loop driven by ``decide()``.
 
-This is the *brain* of Option 2 on the agent side:
+This is the *brain* of the agent:
 
   while True:
       decision = decide(spec, stopping, jobs_so_far)

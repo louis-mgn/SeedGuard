@@ -54,7 +54,7 @@ mkdir -p "$HOME/sg-out"
 
 ## 3. Build an image (must run on a compute node)
 
-Example: dummy image used for Option 2 Step 3.
+Example: dummy image used (Step 3).
 
 **Do not copy files into `/tmp` in `%files`** — on this lab they disappear before `%post`. SeedGuard’s `scripts/dummy.def` installs requirements from `/app/...`.
 
@@ -171,7 +171,7 @@ Same pattern as dummy, but:
 - Use `#SBATCH --gres=gpu:1`
 - Add `--nv` to `singularity exec`
 - Set `ECR_SRC`, `ECR_RUNS`, `ECR_LAUNCHER=local`, `PYTHONPATH`
-- See `documentation/../scripts/option2_step5_ecr.md` and `src/adapters/ecr/PATCHES.md`
+- See `documentation/../scripts/step5_ecr.md` and `src/adapters/ecr/PATCHES.md`
 
 Example shape:
 

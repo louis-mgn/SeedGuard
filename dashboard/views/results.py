@@ -1,29 +1,11 @@
-"""Results page: seed matrix, stability, and dashboard stats charts.
-
-Data sources
-------------
-* **Option 2 queue** — ``GET /experiments`` then ``GET /experiments/{uuid}``
-  (Azure ``experiments`` / ``experiment_jobs`` tables).
-* **Legacy sync** — ``GET /experiment`` id list + ``GET /experiments/{id}/jobs``
-  (older ``job_results`` rows).
-* **Stats charts** — ``POST /experiments/{uuid}/stats`` (case table, lead vs
-  spread, R, and paired differences). Structures come from
-  ``src.stats.dashboard``; this page only renders them.
-
-If status is ``queued`` / ``running`` with no jobs yet, the agent has not
-posted results — click Refresh after the agent runs.
-"""
+"""Results page: seed matrix, stability, lead chart, and mean-of-d interval."""
 
 from __future__ import annotations
-
-import json
 
 import pandas as pd
 import streamlit as st
 
-from dashboard import api
-from dashboard import graphs
-from dashboard.export import build_case_study_pdf
+from dashboard import api, graphs, pdf_export
 from src.results import ExperimentResult
 from src.stats.paired import complete_baseline
 
@@ -86,8 +68,9 @@ with st.container(
     horizontal=True, horizontal_alignment="distribute", vertical_alignment="center"
 ):
     st.title("Results", width="content")
-    with st.container(horizontal=True, width="content"):
-        cancel_button_slot = st.container()
+    with st.container(horizontal=True, width="content", gap="small"):
+        cancel_button_slot = st.container(width="content")
+        pdf_button_slot = st.container(width="content")
         if st.button(
             "Developer info",
             icon=":material/terminal:",
@@ -145,6 +128,7 @@ selection = st.dataframe(
 
 selected_row = selection.selection.rows[0]
 experiment_id = table.iloc[selected_row]["experiment_id"]
+
 # Get result
 try:
     detail = api.get_experiment(experiment_id)
@@ -171,6 +155,9 @@ with st.container(horizontal=True):
         f"{progress['completed']} of {progress['total']} jobs done",
         color=color.get(status, "gray"),
     )
+    agent = detail.get("lease_holder") or detail.get("target_agent")
+    if agent:
+        st.badge(agent, color="gray", icon=":material/dns:")
 
 if is_developer and detail.get("stop_info"):
     st.caption(f"stop_info: `{detail['stop_info']}`")
@@ -230,40 +217,72 @@ std_col.metric("Std", summary.get("std"), format="%.4f", border=True)
 spread_col.metric("Spread", summary.get("spread"), format="%.4f", border=True)
 stable_col.metric("Stable", stable, border=True, help="Stability needs 2 or more seeds")
 
+
+# Seed scores, lead-vs-spread chart and PDF export
 st.divider()
-st.header("Case study charts")
-st.caption(
-    "Paste metric → claimed lead over a baseline for the paired chart "
-    '(e.g. `{"mse": 0.05, "r2": 0.02}`). Leave empty to pair mean vs seed '
-    "spread on the same chart. This lead is one number per metric. "
-    "It is not a per-seed baseline."
-)
-leads_text = st.text_area("Baseline leads (JSON object)", value="")
-leads: dict[str, float] | None = None
-if leads_text.strip():
-    try:
-        parsed = json.loads(leads_text)
-        if not isinstance(parsed, dict):
-            raise ValueError("leads must be a JSON object")
-        leads = {str(key): float(value) for key, value in parsed.items()}
-    except (TypeError, ValueError, json.JSONDecodeError) as error:
-        st.error(f"Invalid leads JSON: {error}")
-        st.stop()
+st.header("Case study")
+with st.expander("Claimed lead over baseline"):
+    st.caption(
+        "Enter the improvement claimed for each metric. It is drawn next to the "
+        "seed spread in the chart below. One number per metric — not a per-seed "
+        "baseline. Kept while this browser tab stays open."
+    )
+
+    # Typed leads are remembered per experiment for the browser session
+    saved_leads = st.session_state.setdefault("saved_leads", {}).get(experiment_id, {})
+    lead_rows = st.data_editor(
+        pd.DataFrame(
+            {"metric": metrics, "lead": [saved_leads.get(m, "") for m in metrics]}
+        ),
+        key=f"leads-{experiment_id}",
+        column_config={
+            "metric": "Metric",
+            "lead": st.column_config.TextColumn(
+                "Lead over baseline",
+                help="Claimed lead over a baseline, e.g. 0.05. Leave empty for none: "
+                "without any lead the chart shows mean vs spread.",
+                validate=r"^(-?(\d+\.?\d*|\.\d+))?$",  # empty or a number
+                alignment="right",
+            ),
+        },
+        disabled=["metric"],
+        hide_index=True,
+        # This weird calculation makes sure the inner table is not scrollable which annoyed me af
+        height=35 * (len(metrics) + 1) + 3,
+    )
+    st.session_state["saved_leads"][experiment_id] = dict(
+        zip(lead_rows["metric"], lead_rows["lead"].fillna(""))
+    )
+lead_numbers = pd.to_numeric(lead_rows["lead"], errors="coerce")
+leads = {
+    metric_name: lead
+    for metric_name, lead in zip(lead_rows["metric"], lead_numbers)
+    if pd.notna(lead)
+}
 
 seed_ids = _train_seed_ids(result, metrics)
 st.subheader("Baseline per train seed")
 st.caption(
-    "For method 2, type each train seed's own baseline score. "
+    "For the mean of d chart, type each train seed's own baseline score. "
     "Fill a metric's whole row, or leave it empty. "
-    "The JSON lead above is only a fallback for R when this row is empty."
+    "The claimed lead above is only a fallback for R when this row is empty."
 )
-baselines: dict[str, dict[str, float]] | None = None
+baselines: dict[str, dict[str, float]] = {}
 if seed_ids:
+    saved_baselines = st.session_state.setdefault("saved_baselines", {}).get(
+        experiment_id, {}
+    )
     baseline_frame = pd.DataFrame(
         {
             "metric": metrics,
             **{
-                seed_id: pd.Series([pd.NA] * len(metrics), dtype="Float64")
+                seed_id: pd.Series(
+                    [
+                        saved_baselines.get(metric_name, {}).get(seed_id, pd.NA)
+                        for metric_name in metrics
+                    ],
+                    dtype="Float64",
+                )
                 for seed_id in seed_ids
             },
         }
@@ -282,63 +301,66 @@ if seed_ids:
             column_config=column_config,
             disabled=["metric"],
             width="stretch",
+            hide_index=True,
         )
-        baselines = _baselines_from_editor(edited, result) or None
+        baselines = _baselines_from_editor(edited, result)
+        st.session_state["saved_baselines"][experiment_id] = baselines
     except (TypeError, ValueError) as error:
         st.error(f"Invalid baseline score: {error}")
         st.stop()
 
-try:
-    stats = api.experiment_stats(experiment_id, leads=leads, baselines=baselines)
-except RuntimeError as error:
-    st.error(str(error))
-    st.stop()
+scores_table = graphs.seed_scores_table(result, metrics, leads)
+st.subheader("Seed scores")
+st.dataframe(scores_table, hide_index=True, width="stretch")
+st.caption("Spread = best seed minus worst seed.")
 
-# Drop any PDF built for a previous experiment / leads / baselines selection.
-baseline_key = json.dumps(baselines or {}, sort_keys=True)
-pdf_key = f"case_pdf:{experiment_id}:{leads_text.strip()}:{baseline_key}:{metric}"
-if st.session_state.get("case_pdf_key") != pdf_key:
-    st.session_state.pop("case_pdf", None)
-    st.session_state["case_pdf_key"] = pdf_key
+figure = graphs.lead_vs_spread_chart(result, metrics, leads, baselines)
+st.subheader("Lead vs seed spread")
+with st.container(border=True):
+    st.pyplot(figure)
+st.caption(graphs.R_CAPTION_TEXT)
 
-graphs.show_case_table(stats["case_table"])
-graphs.show_lead_vs_spread(stats["lead_vs_spread"], theme="dark")
-
-st.divider()
-st.subheader("Export")
-pdf = st.session_state.get("case_pdf")
-# Single clear flow: Export until ready, then Download only (Export returns
-# when experiment / leads / metric change and invalidate the PDF).
-if not pdf:
-    st.caption(
-        "Click Export PDF to build the file (seed matrix, case table, and chart). "
-        "Nothing is generated until you click."
+mean_d_figure = graphs.mean_of_d_chart(result, metrics, baselines)
+st.subheader("Mean of d with 95% CI")
+if mean_d_figure is None:
+    st.info(
+        "Fill every train-seed cell for a metric in the baseline table above. "
+        "Then this chart shows mean(d) with its 95% confidence interval and a "
+        "zero line. An interval entirely above zero means the new run is higher "
+        "than the baseline (for higher-is-better metrics)."
     )
-    if st.button("Export PDF", type="primary"):
-        with st.spinner("Building PDF…"):
-            st.session_state["case_pdf"] = {
-                "name": f"seedguard-case-study-{experiment_id[:8]}.pdf",
-                "bytes": build_case_study_pdf(
-                    experiment_id=experiment_id,
-                    status=result.status,
-                    case_table=stats["case_table"],
-                    lead_vs_spread=stats["lead_vs_spread"],
-                    seed_matrix=matrix,
-                    stability=summary,
-                    metric=metric,
-                    theme="dark",
-                ),
-            }
-        st.rerun()
 else:
+    with st.container(border=True):
+        st.pyplot(mean_d_figure)
+    st.caption(graphs.PAIRED_CAPTION_TEXT)
     st.caption(
-        "PDF ready. Download below. Change leads or metric to invalidate and "
-        "show Export again."
+        "The dashed line is zero. Whiskers are the 95% Student-t interval of "
+        "the mean of d."
     )
+
+compared = graphs.comparison_table(result, metrics, leads, baselines)
+if not compared.empty:
+    st.subheader("Baseline comparison")
+    st.dataframe(compared, hide_index=True, width="stretch")
+
+# Prefer the verdict chart in the PDF when baselines are complete.
+pdf_figure = mean_d_figure if mean_d_figure is not None else figure
+
+# The PDF is only built when the button is clicked
+with pdf_button_slot:
     st.download_button(
-        "Download PDF",
-        data=pdf["bytes"],
-        file_name=pdf["name"],
+        "Export PDF",
+        lambda: pdf_export.build_pdf(
+            experiment_id,
+            status,
+            matrix,
+            metric,
+            summary,
+            scores_table,
+            pdf_figure,
+        ),
+        file_name=f"seedguard-case-study-{experiment_id[:8]}.pdf",
         mime="application/pdf",
-        type="primary",
+        icon=":material/download:",
+        on_click="ignore",
     )

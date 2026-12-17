@@ -128,35 +128,41 @@ class BundleAndGraphTests(unittest.TestCase):
         )
         self.assertEqual(bundle["case_table"]["rows"][0]["lead"], 0.05)
 
-    def test_plot_uses_payload_without_reshape(self):
-        from dashboard.graphs import case_table_dataframe, plot_lead_vs_spread
+    def test_lead_chart_annotates_r(self):
+        from dashboard.graphs import lead_vs_spread_chart, seed_scores_table
 
         result = ExperimentResult(
             "exp-1",
             [job(1, **{"1": {"mse": 0.1}}), job(2, **{"1": {"mse": 0.3}})],
         )
-        table = case_table(result)
-        frame = case_table_dataframe(table)
+        frame = seed_scores_table(result, ["mse"], {"mse": 0.05})
         self.assertEqual(
-            list(frame.columns), ["METRIC", "SEED 1", "SEED 2", "MEAN", "SPREAD"]
+            list(frame.columns),
+            ["METRIC", "SEED 1", "SEED 2", "MEAN", "SPREAD", "LEAD OVER BASELINE"],
         )
-        chart = lead_vs_spread(result, leads={"mse": 0.05})
-        figure = plot_lead_vs_spread(chart)
-        self.assertIsNotNone(figure)
-        # Case-study paired bars: lead + spread on one axis.
+        figure = lead_vs_spread_chart(result, ["mse"], {"mse": 0.05})
         self.assertEqual(len(figure.axes), 1)
-        self.assertEqual(len(figure.axes[0].containers), 2)
         ratio_labels = [text.get_text() for text in figure.axes[0].texts]
         self.assertTrue(any(label.startswith("R =") for label in ratio_labels))
 
-        # Mean/spread (no leads) still use one combined paired chart.
-        skewed = ExperimentResult(
-            "exp-2",
-            [job(1, **{"1": {"auc": 0.90}}), job(2, **{"1": {"auc": 0.91}})],
+    def test_mean_of_d_chart_draws_zero_line_and_interval(self):
+        from dashboard.graphs import mean_of_d_chart
+
+        result = ExperimentResult(
+            "exp-1",
+            [
+                job(1, **{"1": {"auc": 0.90}}),
+                job(2, **{"1": {"auc": 0.92}}),
+            ],
         )
-        paired = plot_lead_vs_spread(lead_vs_spread(skewed))
-        self.assertEqual(len(paired.axes), 1)
-        self.assertEqual(len(paired.axes[0].containers), 2)
+        baselines = {"auc": {"1": 0.80, "2": 0.81}}
+        figure = mean_of_d_chart(result, ["auc"], baselines)
+        self.assertIsNotNone(figure)
+        axes = figure.axes[0]
+        # One vertical zero line.
+        self.assertTrue(any(line.get_xdata()[0] == 0 for line in axes.get_lines()))
+        self.assertIn("Mean of d", axes.get_title(loc="left"))
+        self.assertIsNone(mean_of_d_chart(result, ["auc"], None))
 
 
 if __name__ == "__main__":

@@ -56,7 +56,7 @@ SeedGuard’s `compute_auc` is **global** over dump rows. ECR’s paper-style ba
 
 | Variable | Meaning |
 |----------|---------|
-| `ECR_LAUNCHER=local` | Plain subprocess (default for Option 2) |
+| `ECR_LAUNCHER=local` | Plain subprocess (default) |
 | `ECR_SRC` | Path to patched ECR `src_emo` |
 | `ECR_RUNS` | Root for per-job workdirs |
 | `ECR_RANK_DUMP` | Absolute path for this job’s dump |

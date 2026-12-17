@@ -4,6 +4,8 @@ on:
   push:
     branches:
       - main
+    paths-ignore:
+      - ledger-checkpoints/**
   workflow_dispatch:
 
 permissions:

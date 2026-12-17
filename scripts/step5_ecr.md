@@ -1,6 +1,6 @@
 # Step 5 — ECR Mode A (after dummy works)
 
-**Proves:** same Option 2 pipeline as dummy, with the real ECR model (tiny smoke).
+**Proves:** same pipeline as dummy, with the real ECR model (tiny smoke).
 
 ---
 
@@ -50,7 +50,7 @@ srun --gres=gpu:1 singularity exec --nv \
 5. Agent path (same as Step 4, ECR image):
 
 ```bash
-python -m agent.option2_agent \
+python -m agent.slurm_agent \
   --api https://... --token "$SEEDGUARD_AGENT_TOKEN" \
   --backend slurm \
   --image ecr=$HOME/ecr.sif \

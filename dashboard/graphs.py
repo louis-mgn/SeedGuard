@@ -1,267 +1,74 @@
-"""Streamlit / matplotlib helpers that only render API stats payloads.
-
-Inputs must already be shaped by ``src.stats.dashboard`` — these helpers
-must not recompute mean, spread, or series alignment.
-"""
+"""The seed table and case-study charts for the Results page."""
 
 from __future__ import annotations
 
-from dataclasses import dataclass
-from typing import Any, Literal
+from typing import Any
 
-import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
-import streamlit as st
+from matplotlib.figure import Figure
 
-ChartThemeName = Literal["dark", "light"]
+from src.stats.dashboard import short_metric_label
+from src.stats.paired import PAIRED_CAPTION, R_CAPTION, metric_comparison
+from src.stats.stability import summarize
 
-
-@dataclass(frozen=True)
-class ChartTheme:
-    """Colors for the case-study paired-bar chart."""
-
-    name: ChartThemeName
-    figure: str
-    panel: str
-    lead: str
-    spread: str
-    ink: str
-    muted: str
+# Same colours as .streamlit/config.toml, so the chart blends into the page
+BACKGROUND = "#0e1117"
+TEXT = "#fafafa"
+MEAN_COLOR = "#2ec4b6"
+LEAD_COLOR = "#7c9cff"
+SPREAD_COLOR = "#e89c3f"
+ZERO_COLOR = "#a3a8b4"
 
 
-# Facecolors match Streamlit / style.css page surfaces (forced dark).
-# Keep in sync with style.css --sg-* and .streamlit/config.toml [theme].
-DARK = ChartTheme(
-    name="dark",
-    figure="#0e1117",  # --sg-bg-dark / theme.backgroundColor
-    panel="#0e1117",  # same as page so axes don't paint a gray inset
-    lead="#2ec4b6",  # --sg-lead-dark
-    spread="#e89c3f",  # --sg-spread-dark
-    ink="#fafafa",  # --sg-text-dark / theme.textColor
-    muted="#a3a8b4",  # --sg-muted-dark
-)
-
-# Kept for resolve_theme("light") callers; dashboard forces dark only.
-LIGHT = ChartTheme(
-    name="light",
-    figure="#ffffff",
-    panel="#ffffff",
-    lead="#0f766e",
-    spread="#c2410c",
-    ink="#31333f",
-    muted="#5c5e6a",
-)
-
-THEMES: dict[str, ChartTheme] = {"dark": DARK, "light": LIGHT}
-
-# Back-compat aliases used by older imports / captions.
-CHARCOAL = DARK.figure
-PANEL = DARK.panel
-TEAL = DARK.lead
-ORANGE = DARK.spread
-INK = DARK.ink
-MUTED = DARK.muted
+def mean_and_spread(scores):
+    """Mean and best-minus-worst of one metric's per-seed scores (None if there are none)."""
+    values = list(scores.values())
+    if len(values) >= 2:
+        summary = summarize(values)
+        return summary["mean"], summary["spread"]
+    if len(values) == 1:
+        return values[0], 0.0
+    return None, None
 
 
-def resolve_theme(theme: ChartThemeName | ChartTheme | str | None = None) -> ChartTheme:
-    """Return a chart theme; default dark (case-study board)."""
-    if isinstance(theme, ChartTheme):
-        return theme
-    if theme is None:
-        return DARK
-    key = str(theme).strip().lower()
-    return THEMES.get(key, DARK)
+def seed_scores_table(result, metrics, leads):
+    """One row per metric: the score of each train seed, mean, spread and the optional lead."""
+    scores = {metric: result.scores(metric) for metric in metrics}
 
+    seed_set = set()  # seeds seen in any metric
+    for metric_scores in scores.values():
+        seed_set.update(metric_scores)
+    seeds = sorted(seed_set, key=lambda seed: (len(seed), seed))
 
-def case_table_dataframe(payload: dict[str, Any]) -> pd.DataFrame:
-    """Build a display DataFrame from a ``case_table`` stats payload."""
-    columns = payload.get("columns") or []
-    rows = payload.get("rows") or []
-    keys = [column["key"] for column in columns]
-    labels = {column["key"]: column["label"] for column in columns}
-    frame = pd.DataFrame([{key: row.get(key) for key in keys} for row in rows])
-    if not frame.empty:
-        frame = frame.rename(columns=labels)
-    return frame
-
-
-def show_case_table(payload: dict[str, Any]) -> None:
-    """Render the case-study seed table."""
-    st.subheader(payload.get("title") or "Seed scores")
-    frame = case_table_dataframe(payload)
-    if frame.empty:
-        st.info("No completed jobs with metrics yet.")
-        return
-    st.dataframe(frame, width="stretch")
-    caption = payload.get("caption")
-    if caption:
-        st.caption(caption)
-
-
-def _series_values(series: dict[str, Any], n: int) -> list[float]:
-    raw = list(series.get("values") or [])
-    values: list[float] = []
-    for index in range(n):
-        value = raw[index] if index < len(raw) else None
-        values.append(float(value) if value is not None else 0.0)
-    return values
-
-
-def _style_axes(ax, theme: ChartTheme) -> None:
-    ax.set_facecolor(theme.panel)
-    ax.tick_params(colors=theme.ink, labelsize=10)
-    ax.xaxis.label.set_color(theme.muted)
-    ax.yaxis.label.set_color(theme.ink)
-    for spine in ax.spines.values():
-        spine.set_visible(False)
-    ax.grid(False)
-
-
-def _annotate_bars(ax, bars, values: list[float], *, color: str) -> None:
-    xmax = max(values) if values else 0.0
-    pad = max(xmax * 0.02, 1e-4)
-    for bar, value in zip(bars, values):
-        ax.text(
-            value + pad,
-            bar.get_y() + bar.get_height() / 2,
-            f"{value:.4g}",
-            va="center",
-            ha="left",
-            fontsize=9,
-            color=color,
-        )
-
-
-def _paired_horizontal_bars(
-    ax,
-    labels: list[str],
-    left: dict[str, Any],
-    right: dict[str, Any],
-    theme: ChartTheme,
-) -> None:
-    """Case-study style: two flat grouped bars per metric, legend on top."""
-    n = len(labels)
-    left_values = _series_values(left, n)
-    right_values = _series_values(right, n)
-    y = np.arange(n)
-    height = 0.32
-
-    left_color = left.get("color") or theme.lead
-    right_color = right.get("color") or theme.spread
-    # After invert_yaxis, smaller offset sits above: lead on top, spread below.
-    bars_left = ax.barh(
-        y - height / 2,
-        left_values,
-        height=height,
-        color=left_color,
-        edgecolor=left_color,
-        linewidth=0,
-        label=left.get("label") or left.get("key"),
-        zorder=2,
-    )
-    bars_right = ax.barh(
-        y + height / 2,
-        right_values,
-        height=height,
-        color=right_color,
-        edgecolor=right_color,
-        linewidth=0,
-        label=right.get("label") or right.get("key"),
-        zorder=2,
-    )
-
-    ax.set_yticks(y)
-    ax.set_yticklabels(labels, fontsize=11, color=theme.ink)
-    ax.invert_yaxis()
-    _style_axes(ax, theme)
-    _annotate_bars(ax, bars_left, left_values, color=theme.ink)
-    _annotate_bars(ax, bars_right, right_values, color=theme.ink)
-
-    xmax = max([*left_values, *right_values, 0.0])
-    ax.set_xlim(0, xmax * 1.22 if xmax > 0 else 1.0)
-    ax.set_xticks([])
-    ax.legend(
-        loc="upper left",
-        bbox_to_anchor=(0.0, 1.14),
-        ncol=2,
-        frameon=False,
-        fontsize=9,
-        labelcolor=theme.ink,
-        handlelength=1.0,
-        handleheight=0.9,
-        borderaxespad=0.0,
-        columnspacing=1.4,
-    )
-
-
-def plot_lead_vs_spread(
-    payload: dict[str, Any],
-    theme: ChartThemeName | ChartTheme | str | None = "dark",
-):
-    """One combined paired chart: lead (or mean) + seed spread.
-
-    Always a single axes with grouped horizontal bars — never a dual panel.
-    ``theme`` is ``\"dark\"`` or ``\"light\"`` (default dark).
-    """
-    colors = resolve_theme(theme)
-    labels = list(payload.get("labels") or [])
-    series = list(payload.get("series") or [])
-    if not labels or len(series) < 2:
-        fig, ax = plt.subplots(figsize=(8, 2), facecolor=colors.figure)
-        ax.set_facecolor(colors.panel)
-        ax.set_axis_off()
-        ax.text(0.5, 0.5, "No chart data", ha="center", va="center", color=colors.ink)
-        return fig
-
-    primary = dict(series[0])
-    spread = dict(
-        next((item for item in series if item.get("key") == "spread"), series[1])
-    )
-    # Prefer theme colors over any stale palette baked into the payload.
-    primary["color"] = colors.lead
-    spread["color"] = colors.spread
-
-    title = payload.get("title") or "Seed noise next to the gain"
-    fig, ax = plt.subplots(
-        figsize=(9.5, max(3.6, 0.72 * len(labels) + 1.6)),
-        facecolor=colors.figure,
-    )
-    _paired_horizontal_bars(ax, labels, primary, spread, colors)
-    _annotate_ratios(ax, list(payload.get("comparisons") or []), colors)
-    ax.set_title(title, fontsize=13, color=colors.ink, pad=28, loc="left")
-    fig.tight_layout()
-    fig.subplots_adjust(top=0.82)
-    return fig
-
-
-def _annotate_ratios(ax, comparisons: list[dict[str, Any]], theme: ChartTheme) -> None:
-    """Write the precomputed R beside each metric. Does not recompute it."""
-    if not comparisons:
-        return
-    xmin, xmax = ax.get_xlim()
-    span = xmax - xmin
-    ax.set_xlim(xmin, xmax + span * 0.22)
-    for index, row in enumerate(comparisons):
-        ratio = row.get("r")
-        text = "R = —" if ratio is None else f"R = {ratio:.3g}"
-        ax.text(
-            xmax + span * 0.02,
-            index,
-            text,
-            va="center",
-            ha="left",
-            fontsize=9,
-            color=theme.ink,
-            clip_on=False,
-        )
-
-
-def comparison_dataframe(payload: dict[str, Any]) -> pd.DataFrame:
-    """Display table for R and the paired-difference summary. No new maths."""
     rows = []
+    for metric in metrics:
+        mean, spread = mean_and_spread(scores[metric])
+        row = {"METRIC": metric}
+        for seed in seeds:
+            row[f"SEED {seed}"] = scores[metric].get(seed)
+        row["MEAN"] = mean
+        row["SPREAD"] = spread
+        if leads:
+            row["LEAD OVER BASELINE"] = str(leads[metric]) if metric in leads else ""
+        rows.append(row)
+    return pd.DataFrame(rows)
+
+
+def comparison_table(result, metrics, leads, baselines):
+    """R and the paired-difference summary. No chart maths beyond ``metric_comparison``."""
     sources = {"mean_d": "mean of d", "typed_lead": "typed lead"}
-    for row in payload.get("comparisons") or []:
+    rows = []
+    for metric in metrics:
+        typed = leads.get(metric) if leads else None
+        baseline = (baselines or {}).get(metric)
+        row = metric_comparison(
+            metric,
+            short_metric_label(metric),
+            result.scores(metric),
+            typed,
+            baseline,
+        )
         paired = row.get("paired") or {}
         low = paired.get("ci_low")
         high = paired.get("ci_high")
@@ -281,38 +88,194 @@ def comparison_dataframe(payload: dict[str, Any]) -> pd.DataFrame:
     return pd.DataFrame(rows)
 
 
-def show_lead_vs_spread(
-    payload: dict[str, Any],
-    theme: ChartThemeName | ChartTheme | str | None = "dark",
-) -> None:
-    """Render the case-study lead-vs-spread chart in Streamlit."""
-    colors = resolve_theme(theme)
-    st.subheader(payload.get("title") or "Seed noise next to the gain")
-    if not payload.get("labels"):
-        st.info("Need at least one metric with scores to draw the chart.")
-        return
-    series = payload.get("series") or []
-    primary_key = series[0].get("key") if series else None
-    if primary_key != "lead":
-        st.info(
-            "Paste a claimed lead (JSON) above to put that lead next to the "
-            "seed spread. Without one, the bars are the mean and the seed spread. "
-            "R uses the mean of d when the baseline table is filled for every seed."
-        )
-    figure = plot_lead_vs_spread(payload, theme=colors)
-    st.pyplot(figure, clear_figure=True)
-    st.caption(
-        "Teal = claimed lead (ECR over UniCRS / baseline) or mean. "
-        "Amber = seed spread (best − worst). "
-        "R beside each metric is lead / std of the seed scores."
+def lead_vs_spread_chart(result, metrics, leads, baselines=None):
+    """Horizontal bars per metric: mean and seed spread, plus the claimed lead where one is given.
+
+    When every train seed has a baseline, R is annotated beside each metric.
+    """
+    means = []
+    spreads = []
+    most_seeds = 0
+    for metric in metrics:
+        scores = result.scores(metric)
+        mean, spread = mean_and_spread(scores)
+        means.append(mean or 0.0)
+        spreads.append(spread or 0.0)
+        most_seeds = max(most_seeds, len(scores))
+
+    # (values, legend name, colour); metrics without a lead get no lead bar and no label
+    bar_sets = [(means, "Mean across seeds", MEAN_COLOR)]
+    lead_values = None
+    if leads:
+        lead_values = [leads.get(metric, 0.0) for metric in metrics]
+        bar_sets.append((lead_values, "Claimed lead over baseline", LEAD_COLOR))
+    bar_sets.append(
+        (spreads, f"Spread from the seed alone ({most_seeds} seeds)", SPREAD_COLOR)
     )
-    r_caption = payload.get("r_caption")
-    if r_caption:
-        st.caption(r_caption)
-    paired_caption = payload.get("paired_caption")
-    if paired_caption:
-        st.caption(paired_caption)
-    compared = comparison_dataframe(payload)
-    if not compared.empty:
-        st.dataframe(compared, width="stretch")
-    plt.close(figure)
+    title = (
+        "Seed noise next to the claimed gain" if leads else "Mean score and seed spread"
+    )
+
+    positions = np.arange(len(metrics))
+    height = 0.8 / len(bar_sets)
+
+    figure = Figure(
+        figsize=(9.5, max(3.6, 0.9 * len(metrics) + 1.6)), facecolor=BACKGROUND
+    )
+    axes = figure.subplots()
+    axes.set_facecolor(BACKGROUND)
+    for index, (values, name, color) in enumerate(bar_sets):
+        offset = (index - (len(bar_sets) - 1) / 2) * height
+        bars = axes.barh(positions + offset, values, height, color=color, label=name)
+        labels = [
+            "" if values is lead_values and metric not in leads else f"{value:.4g}"
+            for metric, value in zip(metrics, values)
+        ]
+        axes.bar_label(bars, labels=labels, padding=4, color=TEXT, fontsize=9)
+    every_value = [value for values, _, _ in bar_sets for value in values]
+
+    axes.set_yticks(positions, metrics, color=TEXT)
+    axes.invert_yaxis()  # first metric on top
+    axes.set_xticks([])
+    # Room for the value labels; negative leads keep their bar
+    axes.set_xlim(min(0, *every_value) * 1.22, (max(0, *every_value) or 1.0) * 1.22)
+    for spine in axes.spines.values():
+        spine.set_visible(False)
+    axes.legend(
+        loc="lower left",
+        bbox_to_anchor=(0, 1.0),
+        ncol=len(bar_sets),
+        frameon=False,
+        labelcolor=TEXT,
+    )
+    axes.set_title(title, color=TEXT, loc="left", pad=34)
+
+    # Annotate precomputed R on the right when we have leads or baselines.
+    if leads or baselines:
+        xmin, xmax = axes.get_xlim()
+        span = xmax - xmin or 1.0
+        axes.set_xlim(xmin, xmax + span * 0.28)
+        for index, metric in enumerate(metrics):
+            typed = leads.get(metric) if leads else None
+            row = metric_comparison(
+                metric,
+                short_metric_label(metric),
+                result.scores(metric),
+                typed,
+                (baselines or {}).get(metric),
+            )
+            ratio = row.get("r")
+            text = "R = —" if ratio is None else f"R = {ratio:.3g}"
+            axes.text(
+                xmax + span * 0.02,
+                index,
+                text,
+                va="center",
+                ha="left",
+                fontsize=9,
+                color=TEXT,
+                clip_on=False,
+            )
+
+    figure.tight_layout()
+    return figure
+
+
+def mean_of_d_chart(result, metrics, baselines) -> Figure | None:
+    """Mean of d with a 95% CI whisker and a zero line.
+
+    Only metrics with a complete per-seed baseline (n ≥ 2) are drawn. An
+    interval entirely above zero means the new run beats the baseline for
+    that metric when higher is better.
+    """
+    rows: list[dict[str, Any]] = []
+    for metric in metrics:
+        baseline = (baselines or {}).get(metric)
+        if not baseline:
+            continue
+        row = metric_comparison(
+            metric,
+            short_metric_label(metric),
+            result.scores(metric),
+            None,
+            baseline,
+        )
+        if row.get("paired") is None:
+            continue
+        rows.append(row)
+    if not rows:
+        return None
+
+    labels = [row.get("label") or row["metric"] for row in rows]
+    means = [float(row["paired"]["mean"]) for row in rows]
+    lows = [float(row["paired"]["ci_low"]) for row in rows]
+    highs = [float(row["paired"]["ci_high"]) for row in rows]
+    positions = np.arange(len(rows))
+    err_low = [mean - low for mean, low in zip(means, lows)]
+    err_high = [high - mean for mean, high in zip(means, highs)]
+
+    figure = Figure(
+        figsize=(9.5, max(3.6, 0.9 * len(rows) + 1.6)), facecolor=BACKGROUND
+    )
+    axes = figure.subplots()
+    axes.set_facecolor(BACKGROUND)
+    axes.axvline(0.0, color=ZERO_COLOR, linewidth=1.2, linestyle="--", zorder=1)
+    axes.errorbar(
+        means,
+        positions,
+        xerr=[err_low, err_high],
+        fmt="o",
+        color=MEAN_COLOR,
+        ecolor=MEAN_COLOR,
+        elinewidth=2,
+        capsize=4,
+        markersize=7,
+        label="Mean of d ± 95% CI",
+        zorder=2,
+    )
+    for index, (mean, low, high) in enumerate(zip(means, lows, highs)):
+        axes.text(
+            high if high >= mean else mean,
+            index,
+            f"  {mean:.4g}  [{low:.4g}, {high:.4g}]",
+            va="center",
+            ha="left",
+            fontsize=9,
+            color=TEXT,
+        )
+    axes.set_yticks(positions, labels, color=TEXT)
+    axes.invert_yaxis()
+    axes.set_xlabel("d = new − baseline", color=TEXT)
+    axes.tick_params(colors=TEXT)
+    for spine in axes.spines.values():
+        spine.set_visible(False)
+    left = min(0.0, *lows)
+    right = max(0.0, *highs)
+    pad = max((right - left) * 0.18, 1e-4)
+    axes.set_xlim(left - pad, right + pad * 2.2)
+    axes.legend(
+        loc="lower left",
+        bbox_to_anchor=(0, 1.0),
+        frameon=False,
+        labelcolor=TEXT,
+    )
+    axes.set_title(
+        "Mean of d with 95% confidence interval",
+        color=TEXT,
+        loc="left",
+        pad=34,
+    )
+    figure.tight_layout()
+    # tight_layout can clear a left-aligned title; set it again afterward.
+    axes.set_title(
+        "Mean of d with 95% confidence interval",
+        color=TEXT,
+        loc="left",
+        pad=12,
+    )
+    return figure
+
+
+# Captions re-exported so the Results page can show the formulas once.
+R_CAPTION_TEXT = R_CAPTION
+PAIRED_CAPTION_TEXT = PAIRED_CAPTION
