@@ -110,13 +110,18 @@ class CompleteBody(BaseModel):
 
 
 class ExperimentStatsBody(BaseModel):
-    """Optional paper/baseline leads and metric filter for dashboard charts.
+    """Optional paper leads, per-seed baselines, and a metric filter.
 
     ``leads`` maps metric name → claimed gain over a baseline (e.g. ECR
     lead over UniCRS). When omitted, the bar chart uses mean vs spread.
+
+    ``baselines`` maps metric → train seed → that seed's baseline score.
+    It is only used for the paired differences. A typed lead is not copied
+    across seeds.
     """
 
     leads: dict[str, float] | None = None
+    baselines: dict[str, dict[str, float]] | None = None
     metrics: list[str] | None = None
 
 
@@ -316,7 +321,9 @@ def post_lead_vs_spread(
 ) -> dict[str, Any]:
     """Paired bar-chart series: claimed lead (or mean) vs seed spread."""
     result = _experiment_result(experiment_id)
-    return lead_vs_spread(result, leads=body.leads, metrics=body.metrics)
+    return lead_vs_spread(
+        result, leads=body.leads, baselines=body.baselines, metrics=body.metrics
+    )
 
 
 @app.post("/experiments/{experiment_id}/stats")
@@ -325,7 +332,12 @@ def post_dashboard_stats(
 ) -> dict[str, Any]:
     """Bundle case-table + lead-vs-spread + stability for one experiment."""
     result = _experiment_result(experiment_id)
-    return dashboard_stats(result, leads=body.leads, metrics=body.metrics)
+    return dashboard_stats(
+        result,
+        leads=body.leads,
+        baselines=body.baselines,
+        metrics=body.metrics,
+    )
 
 
 @app.post("/agent/experiments/lease", response_model=None)

@@ -22,7 +22,11 @@ from reportlab.platypus import (
     TableStyle,
 )
 
-from dashboard.graphs import case_table_dataframe, plot_lead_vs_spread
+from dashboard.graphs import (
+    case_table_dataframe,
+    comparison_dataframe,
+    plot_lead_vs_spread,
+)
 
 
 def _format_cell(value: Any) -> str:
@@ -191,6 +195,16 @@ def build_case_study_pdf(
         story.append(_chart_image(lead_vs_spread, max_width=24 * cm, theme=theme))
     else:
         story.append(Paragraph("No chart data for this experiment.", body_style))
+
+    compared = comparison_dataframe(lead_vs_spread)
+    if not compared.empty:
+        story.append(Spacer(1, 0.4 * cm))
+        story.append(Paragraph("Baseline comparison", heading_style))
+        for key in ("r_caption", "paired_caption"):
+            text = lead_vs_spread.get(key)
+            if text:
+                story.append(Paragraph(text, body_style))
+        story.append(_dataframe_table(compared))
 
     doc.build(story)
     return buffer.getvalue()

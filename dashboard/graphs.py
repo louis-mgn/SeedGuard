@@ -228,10 +228,57 @@ def plot_lead_vs_spread(
         facecolor=colors.figure,
     )
     _paired_horizontal_bars(ax, labels, primary, spread, colors)
+    _annotate_ratios(ax, list(payload.get("comparisons") or []), colors)
     ax.set_title(title, fontsize=13, color=colors.ink, pad=28, loc="left")
     fig.tight_layout()
     fig.subplots_adjust(top=0.82)
     return fig
+
+
+def _annotate_ratios(ax, comparisons: list[dict[str, Any]], theme: ChartTheme) -> None:
+    """Write the precomputed R beside each metric. Does not recompute it."""
+    if not comparisons:
+        return
+    xmin, xmax = ax.get_xlim()
+    span = xmax - xmin
+    ax.set_xlim(xmin, xmax + span * 0.22)
+    for index, row in enumerate(comparisons):
+        ratio = row.get("r")
+        text = "R = —" if ratio is None else f"R = {ratio:.3g}"
+        ax.text(
+            xmax + span * 0.02,
+            index,
+            text,
+            va="center",
+            ha="left",
+            fontsize=9,
+            color=theme.ink,
+            clip_on=False,
+        )
+
+
+def comparison_dataframe(payload: dict[str, Any]) -> pd.DataFrame:
+    """Display table for R and the paired-difference summary. No new maths."""
+    rows = []
+    sources = {"mean_d": "mean of d", "typed_lead": "typed lead"}
+    for row in payload.get("comparisons") or []:
+        paired = row.get("paired") or {}
+        low = paired.get("ci_low")
+        high = paired.get("ci_high")
+        interval = "" if low is None or high is None else f"[{low:.4g}, {high:.4g}]"
+        rows.append(
+            {
+                "METRIC": row.get("metric"),
+                "R": row.get("r"),
+                "LEAD": row.get("lead"),
+                "LEAD FROM": sources.get(row.get("lead_source"), ""),
+                "STD OF SEEDS": row.get("std"),
+                "MEAN OF d": paired.get("mean"),
+                "STD OF d": paired.get("std"),
+                "95% CI OF MEAN d": interval,
+            }
+        )
+    return pd.DataFrame(rows)
 
 
 def show_lead_vs_spread(
@@ -248,14 +295,24 @@ def show_lead_vs_spread(
     primary_key = series[0].get("key") if series else None
     if primary_key != "lead":
         st.info(
-            "Paste baseline leads (JSON) above for the case-study comparison "
-            "(claimed lead vs seed spread). Without leads, the paired chart "
-            "shows mean vs seed spread on the same chart."
+            "Paste a claimed lead (JSON) above to put that lead next to the "
+            "seed spread. Without one, the bars are the mean and the seed spread. "
+            "R uses the mean of d when the baseline table is filled for every seed."
         )
     figure = plot_lead_vs_spread(payload, theme=colors)
     st.pyplot(figure, clear_figure=True)
     st.caption(
         "Teal = claimed lead (ECR over UniCRS / baseline) or mean. "
-        "Amber = seed spread (best − worst). One combined paired chart."
+        "Amber = seed spread (best − worst). "
+        "R beside each metric is lead / std of the seed scores."
     )
+    r_caption = payload.get("r_caption")
+    if r_caption:
+        st.caption(r_caption)
+    paired_caption = payload.get("paired_caption")
+    if paired_caption:
+        st.caption(paired_caption)
+    compared = comparison_dataframe(payload)
+    if not compared.empty:
+        st.dataframe(compared, width="stretch")
     plt.close(figure)

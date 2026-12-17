@@ -10,6 +10,7 @@ from __future__ import annotations
 from typing import Any
 
 from src.results import ExperimentResult
+from src.stats.paired import PAIRED_CAPTION, R_CAPTION, metric_comparison
 from src.stats.stability import summarize
 
 
@@ -125,25 +126,34 @@ def lead_vs_spread(
     result: ExperimentResult,
     *,
     leads: dict[str, float] | None = None,
+    baselines: dict[str, dict[str, float]] | None = None,
     metrics: list[str] | None = None,
 ) -> dict[str, Any]:
     """Paired horizontal-bar payload: claimed lead (or mean) vs seed spread.
 
     When ``leads`` is omitted, the first series is each metric's mean so
     the dashboard can still plot sensitivity without a paper baseline.
+
+    ``baselines`` maps metric → train seed → baseline score. It is not
+    filled in from ``leads``. ``comparisons`` carries R and, when every
+    seed has a baseline, the mean / std / 95% CI of d.
     """
     leads = leads or {}
+    baselines = baselines or {}
     chosen = metrics or result.metrics
     labels: list[str] = []
     lead_values: list[float | None] = []
     spread_values: list[float | None] = []
     mean_values: list[float | None] = []
+    comparisons: list[dict[str, Any]] = []
     n_seeds = 0
 
     for metric in chosen:
-        scores = list(result.scores(metric).values())
+        by_seed = result.scores(metric)
+        scores = list(by_seed.values())
         n_seeds = max(n_seeds, len(scores))
-        labels.append(short_metric_label(metric))
+        label = short_metric_label(metric)
+        labels.append(label)
         if len(scores) >= 2:
             summary = summarize(scores)
             mean_values.append(summary["mean"])
@@ -155,6 +165,15 @@ def lead_vs_spread(
             mean_values.append(None)
             spread_values.append(None)
         lead_values.append(leads.get(metric))
+        comparisons.append(
+            metric_comparison(
+                metric,
+                label,
+                by_seed,
+                leads.get(metric),
+                baselines.get(metric),
+            )
+        )
 
     use_leads = any(value is not None for value in lead_values)
     primary_name = "lead" if use_leads else "mean"
@@ -187,6 +206,9 @@ def lead_vs_spread(
                 "color": "#f0a04b",
             },
         ],
+        "comparisons": comparisons,
+        "r_caption": R_CAPTION,
+        "paired_caption": PAIRED_CAPTION,
     }
 
 
@@ -194,12 +216,15 @@ def dashboard_stats(
     result: ExperimentResult,
     *,
     leads: dict[str, float] | None = None,
+    baselines: dict[str, dict[str, float]] | None = None,
     metrics: list[str] | None = None,
 ) -> dict[str, Any]:
     """Bundle table + chart payloads for one experiment."""
     return {
         "experiment_id": result.id,
         "case_table": case_table(result, leads=leads, metrics=metrics),
-        "lead_vs_spread": lead_vs_spread(result, leads=leads, metrics=metrics),
+        "lead_vs_spread": lead_vs_spread(
+            result, leads=leads, baselines=baselines, metrics=metrics
+        ),
         "stability": result.stability(),
     }

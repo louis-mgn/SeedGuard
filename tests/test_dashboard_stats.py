@@ -90,6 +90,29 @@ class LeadVsSpreadTests(unittest.TestCase):
         self.assertAlmostEqual(payload["series"][1]["values"][0], 0.08)
         self.assertIn("seed noise", payload["title"].lower())
         self.assertIn("ecr", payload["series"][0]["label"].lower())
+        comparison = payload["comparisons"][0]
+        self.assertEqual(comparison["lead_source"], "typed_lead")
+        self.assertIsNone(comparison["paired"])
+        self.assertAlmostEqual(comparison["r"], 0.014 / comparison["std"])
+
+    def test_per_seed_baselines_do_not_replace_the_bars(self):
+        payload = lead_vs_spread(
+            self.result,
+            leads={"Recall@50": 0.014},
+            baselines={"Recall@50": {"1": 0.30, "2": 0.36}},
+        )
+        # The teal bar stays the typed claim. R uses the mean of d instead.
+        self.assertEqual(payload["series"][0]["values"], [0.014])
+        comparison = payload["comparisons"][0]
+        self.assertEqual(comparison["lead_source"], "mean_d")
+        self.assertAlmostEqual(comparison["lead"], 0.11)
+        self.assertAlmostEqual(comparison["paired"]["d"][0], 0.10)
+        self.assertAlmostEqual(comparison["paired"]["d"][1], 0.12)
+        self.assertIn("d_i", payload["paired_caption"])
+
+    def test_typed_lead_is_not_copied_onto_seeds(self):
+        payload = lead_vs_spread(self.result, leads={"Recall@50": 0.014})
+        self.assertIsNone(payload["comparisons"][0]["paired"])
 
 
 class BundleAndGraphTests(unittest.TestCase):
@@ -123,6 +146,8 @@ class BundleAndGraphTests(unittest.TestCase):
         # Case-study paired bars: lead + spread on one axis.
         self.assertEqual(len(figure.axes), 1)
         self.assertEqual(len(figure.axes[0].containers), 2)
+        ratio_labels = [text.get_text() for text in figure.axes[0].texts]
+        self.assertTrue(any(label.startswith("R =") for label in ratio_labels))
 
         # Mean/spread (no leads) still use one combined paired chart.
         skewed = ExperimentResult(
