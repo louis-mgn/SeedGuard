@@ -7,6 +7,7 @@ import streamlit as st
 
 from dashboard import api, graphs, pdf_export
 from src.results import ExperimentResult
+from src.stats.baseline_run import align_baseline_scores, baseline_option_label
 from src.stats.paired import complete_baseline
 
 
@@ -273,22 +274,74 @@ if len(seed_ids) < 2:
     )
 else:
     st.caption(
-        "For the mean of d chart, type each train seed's own baseline score. "
-        "Fill a metric's whole row, or leave it empty. "
+        "Pick another finished experiment to fill the table, or type scores "
+        "by hand. Fill a metric's whole row, or leave it empty. "
         "The claimed lead above is only a fallback for R when this row is empty."
     )
+
+# Other completed runs (not this one) can seed the baseline table.
+baseline_candidates = [
+    row
+    for row in experiment_rows
+    if row.get("status") == "completed"
+    and row.get("experiment_id") != experiment_id
+]
+picker_labels = ["None (type by hand)"] + [
+    baseline_option_label(row) for row in baseline_candidates
+]
+picker_ids = [None] + [row["experiment_id"] for row in baseline_candidates]
+picked_label = st.selectbox(
+    "Baseline experiment",
+    picker_labels,
+    index=0,
+    key=f"baseline-run-picker-{experiment_id}",
+    help="Copies that run's per-seed scores into the table below. "
+    "You can still edit cells afterward.",
+)
+picked_baseline_id = picker_ids[picker_labels.index(picked_label)]
+
+fill_state_key = f"baseline_fill:{experiment_id}"
+baseline_cells: dict[str, dict[str, float]] = {}
+baseline_gap_notes: list[str] = []
+if picked_baseline_id:
+    cached = st.session_state.get(fill_state_key) or {}
+    if cached.get("source_id") != picked_baseline_id:
+        try:
+            baseline_detail = api.get_experiment(picked_baseline_id)
+        except RuntimeError as error:
+            st.error(str(error))
+            st.stop()
+        baseline_result = ExperimentResult.from_detail(baseline_detail)
+        baseline_cells, baseline_gap_notes = align_baseline_scores(
+            result, baseline_result, metrics
+        )
+        st.session_state[fill_state_key] = {
+            "source_id": picked_baseline_id,
+            "cells": baseline_cells,
+            "notes": baseline_gap_notes,
+        }
+    else:
+        baseline_cells = cached.get("cells") or {}
+        baseline_gap_notes = list(cached.get("notes") or [])
+    if baseline_gap_notes:
+        st.caption("Gaps from the baseline run: " + "; ".join(baseline_gap_notes))
+else:
+    st.session_state.pop(fill_state_key, None)
+
 baselines: dict[str, dict[str, float]] = {}
 if seed_ids:
     saved_baselines = st.session_state.setdefault("saved_baselines", {}).get(
         experiment_id, {}
     )
+    # Prefer a fresh fill from the picker; otherwise keep hand-typed complete rows.
+    starter = baseline_cells if picked_baseline_id else saved_baselines
     baseline_frame = pd.DataFrame(
         {
             "metric": metrics,
             **{
                 seed_id: pd.Series(
                     [
-                        saved_baselines.get(metric_name, {}).get(seed_id, pd.NA)
+                        starter.get(metric_name, {}).get(seed_id, pd.NA)
                         for metric_name in metrics
                     ],
                     dtype="Float64",
@@ -304,10 +357,15 @@ if seed_ids:
         column_config[seed_id] = st.column_config.NumberColumn(
             f"Seed {seed_id}", format="%.6g"
         )
+    # Include the picker id in the key so a new choice resets the editor.
+    editor_key = (
+        f"seed-baselines-{experiment_id}-"
+        f"{picked_baseline_id or 'manual'}-{'-'.join(seed_ids)}"
+    )
     try:
         edited = st.data_editor(
             baseline_frame,
-            key=f"seed-baselines-{experiment_id}-{'-'.join(seed_ids)}",
+            key=editor_key,
             column_config=column_config,
             disabled=["metric"],
             width="stretch",
