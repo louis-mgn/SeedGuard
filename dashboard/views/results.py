@@ -1,7 +1,7 @@
 import pandas as pd
 import streamlit as st
 
-from dashboard import api, graphs, pdf_export
+from dashboard import api, graphs, pdf_export, tables
 from src.results import ExperimentResult
 
 # Developer mode is kept in the session, so it stays on across reruns until toggled off
@@ -138,16 +138,34 @@ if not metrics:
 # Seed matrix
 st.subheader("Seed matrix")
 
-metric = st.selectbox("Metric", metrics)  # Metric selector
-matrix = pd.DataFrame.from_dict(result.matrix(metric), orient="index")
-matrix.index.name = "checkpoint" if detail.get("mode") == "evaluate" else "train seed"
-st.dataframe(matrix)
+metric_col, infer_col = st.columns(2)
+metric = metric_col.selectbox("Metric", metrics)  # Metric selector
+chosen_infer_seeds = infer_col.multiselect(
+    "Infer seeds",
+    result.infer_seeds,
+    placeholder="All infer seeds",
+    key=f"infer-seeds-{experiment_id}",  # a new experiment starts with all infer seeds
+    disabled=len(result.infer_seeds) < 2,
+    help="Pick one or more to show the matrix, stability, seed scores and chart for "
+    "those only. Empty means all of them.",
+)
+infer_seeds = chosen_infer_seeds or None  # None = every infer seed
+
+index_name = "checkpoint" if detail.get("mode") == "evaluate" else "train seed"
+matrix, infer_columns = tables.seed_matrix(result, metric, infer_seeds, index_name)
+styled_matrix, has_colours = tables.styled_matrix(matrix, infer_columns)
+st.dataframe(styled_matrix)
+if has_colours:
+    st.caption(
+        "Per checkpoint: green is the highest score across infer seeds, red the lowest. "
+        "No colour means every infer seed scored the same."
+    )
 
 
 # Stability metrics
 st.subheader("Stability")
 
-summary = result.stability()[metric]
+summary = result.stability(infer_seeds)[metric]
 if summary["stable"] is None:
     stable = "—"
 elif summary["stable"]:
@@ -160,6 +178,29 @@ mean_col.metric("Mean", summary.get("mean"), format="%.4f", border=True)
 std_col.metric("Std", summary.get("std"), format="%.4f", border=True)
 spread_col.metric("Spread", summary.get("spread"), format="%.4f", border=True)
 stable_col.metric("Stable", stable, border=True, help="Stability needs 2 or more seeds")
+
+st.caption(
+    "Across checkpoints (train seeds)"
+    + ("" if infer_seeds is None else f", at infer seed(s) {', '.join(infer_seeds)}")
+    + "."
+)
+
+# The same model counted twice makes the seeds look more alike than they are
+for duplicates in result.duplicate_checkpoints():
+    st.warning(
+        f"{', '.join(duplicates)} are the same trained model (identical checkpoint hash). "
+        "They count as separate seeds above, which understates the spread."
+    )
+
+# Within each checkpoint: how much does the infer seed change the score?
+st.subheader("Stability across infer seeds")
+st.dataframe(
+    tables.infer_stability_table(result, metric, infer_seeds, index_name),
+    width="stretch",
+)
+st.caption(
+    "Per checkpoint, over its infer seeds. Empty means fewer than 2 infer seeds."
+)
 
 
 # Seed scores, lead-vs-spread chart and PDF export
@@ -202,12 +243,12 @@ leads = {
     if pd.notna(lead)
 }
 
-table = graphs.seed_scores_table(result, metrics, leads)
+table = graphs.seed_scores_table(result, metrics, leads, infer_seeds)
 st.subheader("Seed scores")
 st.dataframe(table, hide_index=True, width="stretch")
 st.caption("Spread = best seed minus worst seed.")
 
-figure = graphs.lead_vs_spread_chart(result, metrics, leads)
+figure = graphs.lead_vs_spread_chart(result, metrics, leads, infer_seeds)
 st.subheader("Lead vs seed spread")
 with st.container(border=True):
     st.pyplot(figure)
@@ -217,7 +258,7 @@ with pdf_button_slot:
     st.download_button(
         "Export PDF",
         lambda: pdf_export.build_pdf(
-            experiment_id, status, matrix, metric, summary, table, figure
+            experiment_id, status, matrix, metric, summary, table, figure, infer_seeds
         ),
         file_name=f"seedguard-case-study-{experiment_id[:8]}.pdf",
         mime="application/pdf",
