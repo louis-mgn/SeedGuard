@@ -8,11 +8,8 @@ This is the *brain* of the agent:
       results = backend.run_batch(spec, decision.seeds)
       merge results into jobs_so_far
 
-Callbacks (`on_seed_done`, `on_decision`) let the agent POST to the API
+Callback (`on_seed_done`) let the agent POST to the API
 without this module knowing about HTTP.
-
-Does not import adapters. Leaves
-``src.scheduler.backends.local.run_local_experiment`` unchanged.
 """
 
 from __future__ import annotations

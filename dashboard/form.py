@@ -53,7 +53,9 @@ def agent_picker(adapter: str, mode: str) -> str | None:
     usable = [
         a["agent_id"]
         for a in agents
-        if a["online"] and adapter in (a["adapters"] or [adapter])
+        if a["online"] 
+        and adapter in (a["adapters"] or [adapter])
+        and (mode != "evaluate" or (a.get("checkpoints") or {}).get(adapter))
     ]
     if not usable:
         st.warning("No agent is online, so nothing can run yet.")

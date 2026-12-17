@@ -235,7 +235,6 @@ class SlurmAgent:
                 "checkpoints": {
                     adapter: from_glob(pattern)
                     for adapter, pattern in self.checkpoint_globs.items()
-                    # techniquely, should rather be name, path than adapter, pattern no ? 
                 },
             },
         )
@@ -389,7 +388,7 @@ def main(argv: list[str] | None = None) -> int:
         "--backend",
         choices=("local", "slurm"),
         default="local",
-        help="local = runner subprocess; slurm = sbatch + singularity",
+        help="local = runner subprocess; slurm = sbatch + singularity", 
     )
     _ = parser.add_argument(
         "--image",

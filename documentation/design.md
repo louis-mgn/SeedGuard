@@ -47,7 +47,7 @@ This table stores the output of individual training runs for specific training s
 
 *agents*:
 - agent_id (text): unique identifier for the agent that defaults to  user@hostname
-- adapters (jsonb): a list of which adapters are used by this agent
+- adapters (jsonb): a list of adapters supported by this agent (got directly from cluster)
 - checkpoints (jsonb): list of the checkpoints stored on this cluster (cluster equivalent to agent, because one agent lives on one cluster)
 - last_seen_at (timestamptz): last time called 
 - created_at (timestamptz): first time it's used (log purpose)
@@ -81,7 +81,7 @@ Several normalization issues can be noticed :
     - in *ledger_entries*, storing a computed hash, derived from other attributes (case of `current_hash`), is a a technical 3NF violation, but necessary for a hash-chained ledger
 
 
-But we have to consider that the schema evolved several times and the current (and final) version is the result of a trade-off between a functional database and backend, and the time limitation that prevented from huge refactoring. 
+But we have to consider that the schema evolved several times and the current (and final) version is the result of a trade-off between a functional database and backend, and the time limitation that prevented us from doing huge refactoring. 
 We could have implemented an adapter table, with an id, its name, its supported backbone models name, the stopping rule and resources but it would have meant that modifying the stopping and resources parameters at any point would break the historical continuity.    
 We had an `experiment_decisions` table implemented but we chose to drop it in order to simplify a bit the system. Indeed we were already storing stop_info in `experiments` table, but it was not completely a duplication of data since we are now losing the logs of when there is no stopping (=the decision was to run).  
 Finally, we chose to use the jsonb type since most of the stored data under this type has several formats possible. And yet, it's worth bearing in mind that we could have normalized `resources`, `stopping`, `stop_info` (inside *experiments*) and `adapters`, `checkpoints` (inside *agents*).
@@ -100,7 +100,7 @@ Azure is a cloud service. In our project, we use it to host the backend and the 
 
 A **daemon** is a background program that runs automatically without direct user control.
 
-It lives on the login node of the AI-LAB cluster. Once started (also thanks to `watch.sh` running alongside it), it runs continuously in the background, periodically polling the SeedGuard API for queued jobs and automatically restarting itself if it crashes. The agent can only poll from the API, meaning that the backend on Azure can not push anything on the cluster. One agent leases whole experiments, runs the stopping loop, and submits Slurm jobs.
+It lives on the login node of the AI-LAB cluster. Once started (also thanks to `watch.sh` running alongside it), it runs continuously in the background, periodically polling the SeedGuard API for queued jobs and automatically restarting itself if it crashes. The agent can only poll from the API, meaning that the backend on Azure can not push anything on the cluster. One agent leases whole experiments, runs the stopping loop, and submits Slurm jobs. Note that the agent does not train the model itself, it does not import adapters. 
 
       
 ![simplified_agent_interaction](./agent_simplified_sequence_uml.png)
@@ -115,41 +115,41 @@ We can recap how the agent communicates with the following table:
 
 We have several agents, one per group member's cluster. They all have the same functioning, it means that the system SeedGuard is able to run simultaneously several experiments. For the training mode, any available agent can be selected. However, for the evaluation mode the agent selection is filtered by the adapter. Indeed, some agent may have never trained a specific model, thus do not have checkpoints for this said model.   
 
-What the agent does, in order
-Lease an experiment. If none, sleep and retry.
-Freeze the spec to runs/<exp>/spec.yaml. The agent re-validates the spec itself and never trusts the API's payload.
-Run the stopping loop, which is the existing run_experiment driven by a SlurmBackend. For each batch:
-write one sbatch script per seed (job name sg-<exp>-seed<N>) and submit them all, which is what gives parallelism;
-poll sacct, and as each seed finishes, read seedN.json and post it to the API;
-when the whole batch is done, compute the stopping decision, post it, and either launch the next batch or stop.
-Heartbeat from a timer inside the polling loop; a cancel answer triggers scancel on all of this experiment's jobs.
-Complete: post the final status and the reason.
-Two details this needs that run_experiment doesn't have today: callbacks (on_seed_done, on_decision) so results reach the API as they arrive, not at the end, and resumability.
-Resumability matters because the agent will restart sometimes. The rule is that the loop derives its state from stored results, never from memory. On (re)lease the agent asks the API for the seeds already finished. It then looks for in-flight Slurm jobs by their sg-<exp>-seed<N> name and adopts them, and only then continues. The job naming is what makes adoption possible.
+**What the agent does, in order (functions with waterfall effect in `experiment.py`, `slurm.py`, `decide.py`)**
+- Lease one queued experiment from the API (Bearer token). If none, sleep and retry.
+- Freeze the spec to `runs/exp_id/spec.yaml`. The agent re-validates the spec itself and never trusts the API's payload.
+- Builds a backend (local subprocess or Slurm + Singularity).
+- Run the stopping loop (=calls ``run_experiment`` which loops ``decide()`` → ``backend.run_batch``). For each batch:
+    - write one sbatch script per seed (job name `sg-<exp>-seed<N>`) and submit them all, which is what gives parallelism;
+    - poll sacct, and as each seed finishes, read `seed<N>.json` and post it to the API;
+    - when the whole batch is done, compute the stopping decision, and either launch the next batch or stop.
+- Heartbeat from a timer inside the polling loop; a cancel answer triggers scancel on all of this experiment's jobs.
+- Complete: post the final status and the reason of the stopping.
 
+Callbacks, like `on_seed_done` so results reach the API as they arrive, not at the end, and resumability.
 
-agent: lease whole experiments, run decide() + a backend, post results.
+**Resumability** matters because the agent will restart sometimes. The rule is that the loop derives its state from stored results, never from memory. On (re)lease the agent asks the API for the seeds already finished. It then looks for in-flight Slurm jobs by their `sg-<exp>-seed<N>` name and adopts them, and only then continues. The job naming is what makes adoption possible.
 
+**Remark**: in agent code, and in the backend files, there is the hypothetical necessary setup to run locally (on the computer), but it's unused. Everything, even the dummy adapter (=with linear regression as backbone model), is run on the cluster AI-LAb. Actually, there is even 2 local backends setup (`local.py` could be deleted) :
 
-Role in the architecture
-------------------------
-Azure hosts the API + Postgres (control plane). This process runs on a laptop
-or AI-Lab *login node* (execution plane). It never trains models itself; it:
+`local.py` is an older helper that runs a whole experiment inside the current Python process. `process.py` is the laptop stand-in for Slurm: it only runs the seeds it is given, each in its own process.
 
+- `local.py` -> `run_local_experiment`. It receives an already loaded adapter and calls run_job directly, in the same process. It also owns the seed loop: with no stopping rule it runs every train seed; with a rule it batches seeds and calls should_stop_sampling itself. Tests such as test_scheduler.py still use it. The agent never imports it.
 
-1. Leases one queued experiment from the API (Bearer token).
-2. Builds a backend (local subprocess or Slurm + Singularity).
-3. Calls ``run_experiment`` which loops ``decide()`` → ``backend.run_batch``.
-4. Posts each seed result, each decision, heartbeats, then ``complete``.
+- `process.py` -> `LocalProcessBackend`. It implements the same `run_batch(spec, seeds)` contract as `SlurmBackend`. `run_experiment` has already chosen the seeds. This class freezes `spec.yaml`, then for each seed starts: `python -m runner.run spec.yaml --train-seed N --out seedN.json`
+It waits for that process and reads the JSON. A cancel check can raise `ExperimentCancelled` before the next seed. The agent uses this when you pass `--backend local`.
 
+**Cancel and heartbeat mechanisms**
+- Cancel a queued experiment: the API sets cancelled immediately.
+- Cancel a running one: the API sets cancel_requested. The next heartbeat sets a flag. The Slurm backend scancels the jobs it still has pending and the agent completes the experiment as cancelled.
+- Claiming initial lease: The lease query sets `lease_holder = 'ailab-login-1'` and `lease_expires_at = now() + 5 minutes`, and flips status to running.
+- Heartbeat: Every ~60s the agent calls heartbeat, which pushes `lease_expires_at` forward (+ 15 min). The `WHERE lease_holder = <me>` condition means only the owner can renew.
+- Agent dies, heartbeats stop, but the lease is still valid: those Slurm jobs keep running. On restart, fixed paths (jobs/seedN.json, job name sg-<exp>-seedN) let the same agent adopt them and resume. 
+- If the lease expires (`lease_expires_at` passes, so after 15min): the next lease call (sees `status = 'running' AND lease_expires_at < now()`) requeues the experiment. A heartbeat that gets 409 makes this agent stop without completing and without cancelling Slurm, so the next holder can adopt the jobs. Already-posted results come back inside the lease and count toward decide().
 
-Does not import adapters. Leaves ``agent/slurm_agent.py`` (ECR-specific) unchanged.
+This create what we can call a **protection against a zombie agent**: suppose agent A stalls (network cut), its lease expires, and agent B takes over. When A wakes up and tries to post a result or heartbeat, the API checks lease_holder = 'A', finds it is now B, and answers 409 "lease lost". A then drops the experiment instead of two agents corrupting the same run. That check is the `_owns` function and the `WHERE lease_holder = ...` clauses in the code.
 
-
-Claiming. The lease query sets lease_holder = 'ailab-login-1' and lease_expires_at = now() + 5 minutes, and flips status to running.
-Heartbeat. Every ~60 s the agent calls heartbeat, which pushes lease_expires_at forward. The WHERE lease_holder = <me> condition means only the owner can renew.
-Crash recovery. If the agent dies, heartbeats stop, lease_expires_at passes, and the next lease call sees status = 'running' AND lease_expires_at < now() and gives the experiment to an agent again.
-Protection against a zombie agent. Suppose agent A stalls (network cut for 10 minutes), its lease expires, and agent B takes over. When A wakes up and tries to post a result or heartbeat, the API checks lease_holder = 'A', finds it is now B, and answers 409 "lease lost". A then drops the experiment instead of two agents corrupting the same run. That check is the _owns function and the WHERE lease_holder = ... clauses in my code.
+File-wise, we have: 
 
 | File | Role |
 |------|------|
@@ -159,11 +159,33 @@ Protection against a zombie agent. Suppose agent A stalls (network cut for 10 mi
 | `src/scheduler/experiment.py` | Loop driven by `decide()` |
 | `agent/slurm_agent.py` | Lease / heartbeat / post / complete |
 
+**RECAP: the agent leases whole experiments, runs decide() + a backend, posts results.**
+
 ### Adapters
 
-The precise description of the backbone models used is in the report. Here is only the overview of how this entity work. 
+The precise description of the backbone models used is in the report. Here is only the overview of how this entity works. 
 
-New model family = new .sif + adapter + manifest. Agent code stays the same.
+Each job is a container with a fixed entrypoint, run by the job runner. SeedGuard only talks to the model through a small **contract**:
+- `train(config, train_seed, split_seed)` returns a checkpoint plus its learning-curve metrics.
+- `evaluate(checkpoint, infer_seed)` returns a dictionary of metric values that can be used that the stats engine.
+
+Each model family gets an adapter that implements this contract and declares which metrics make sense for it. Acts as a translator between SeedGuard and each model family. Each one implements the same two functions, train(...) and evaluate(...), and declares which metrics are valid for it. To support a new model, you write a new adapte
+
+Has 4 jobs :
+- Load a model and data using the user's config. It reads the hyperparameters (learning rate, embedding size, etc.) and the dataset.
+- Control every random source from the seeds it receives.
+- Compute the metrics that are valid for this model family
+- Return a standard result
+
+For each family, the adapter must say which sources of randomness exist and which seed controls each one. For instance,
+- the training seed for weight initialization, data order/batching, training-time sampling
+- the infer seed for evaluation sampling, generation
+
+Each adpater has at least 2 mandatory files:
+- `manifest.py`: pure Python with no heavy imports. It holds the supported backbones, allowed parameters, valid metrics, the stochastic sources, the resources and stopping data. Used to get information about an adapter.
+- `executor.py`: 
+
+To implement completely a new adapter, a `.def` file is also needed. The agents are then updated to support the new adapter.
 
 ### Scheduler
 
@@ -175,7 +197,7 @@ New model family = new .sif + adapter + manifest. Agent code stays the same.
 
 ### API 
 
-It is only one API that we refactored into 2 files: one dashboard-facing and the other agent-facing so that the codebase is easier to understand. (à vérifier !!)
+It is only one API that we refactored into 2 files: one dashboard-facing and the other agent-facing so that the codebase is easier to understand.
 
 #### Dashboard
 
@@ -305,7 +327,9 @@ AI-LAB offers two methods for running jobs:
 - srun - Interactive jobs for testing and debugging
 - sbatch - Batch jobs for longer computations
 
+---
 So, the agent receives a training or evaluation job from SeedGuard API, it looks up the corresponding image path  (pulled beforehand). Then the agent generates and submits a SLURM batch Script to the compute queue. SLURM allocates a compte node with GPU, the job starts the container so the code runs inside container's environment while saving checkpoints back in a Ceph storage mounted on the cluster. 
+---
 
 Ceph is a free, open-source software-defined storage platform that combines object, block, and file storage into a single distributed cluster on standard hardware
 
@@ -330,6 +354,16 @@ Recap the features implemented for each part of the project + various remarks (f
 Ok guys, good news, we are completely done with infra work, just need someone to review and merge my PRs and do a migration for the agents table and then we can all use our own accounts to create experiments. I have created a document that can be used (once the PRs are merged and tested) and the good part about all of this is that it greatly improves all three aspects of our project. It makes it more scalable because we can use multiple agents at once, more secure thanks to the agent id and token pair identity check and more usable (especially if we consider this as an open source project where any user could login with PAT on their server and spin up their own agent). So good for both functionality and worth a report mention. Besides support for more models and datasets (aka more adapters) everything is in place for scalability, but if I miss something and it's not like that, let me know. Other than that still some work to do on security, databases, cleanup and the big scary one which is the report, so we need all hands on deck for this last 2 weeks (time to tryhard guys). The more detailed and polished document has been pushed on main (praise Claude), but the original which is my clumsy handwritten one I can put here, follow mine and if something doesn't work default to the one in the repo.
 
 ### Usability 
+
+Reminder that our project is doing right now **Evaluation stability analysis**:
+
+1 config + looking for **how much its reported metrics changes with the seed**. It is where the training x inference seed matrix (with variance decomposition and best-of-k inflation attack) can be directly applied.
+
+The seed matrix refers to the following example :
+    5 training seeds × 5 inference seeds = 5 trained models, 25 evaluations
+
+**Worth bearing in mind : training seed produces a checkpoint and inference seed only affects what happens when you evaluate that checkpoint, so 5 checkpoints 5 times each in this example (training axis is where we save cost while inference axis is cheap and can be run in full)**
+
 
 #### What is missing ? 
 

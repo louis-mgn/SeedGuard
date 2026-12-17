@@ -37,7 +37,7 @@ from src.spec.schema import Spec
 
 
 class SlurmBackend:
-    """Implements the ``Backend`` protocol via Slurm + Singularity (Mode A)."""
+    """Implements the ``Backend`` protocol via Slurm + Singularity"""
 
     def __init__(
         self,
