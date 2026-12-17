@@ -418,10 +418,12 @@ if not compared.empty:
     st.subheader("Baseline comparison")
     st.dataframe(compared, hide_index=True, width="stretch")
 
-# Prefer the verdict chart in the PDF when baselines are complete.
-pdf_figure = mean_d_figure if mean_d_figure is not None else figure
+selected = table.iloc[selected_row]
+adapter_name = detail.get("adapter") or selected.get("adapter")
+backbone_name = detail.get("backbone") or selected.get("backbone")
 
-# The PDF is only built when the button is clicked
+# The PDF is only built when the button is clicked; use current baselines
+# (picker fill or typed) and both charts so Export matches the page.
 with pdf_button_slot:
     st.download_button(
         "Export PDF",
@@ -432,7 +434,16 @@ with pdf_button_slot:
             metric,
             summary,
             scores_table,
-            pdf_figure,
+            figure,
+            adapter=adapter_name,
+            backbone=backbone_name,
+            metrics=metrics,
+            seed_ids=seed_ids,
+            baselines=baselines,
+            baseline_experiment_id=picked_baseline_id,
+            comparison_table=compared,
+            mean_d_figure=mean_d_figure,
+            leads=leads,
         ),
         file_name=f"seedguard-case-study-{experiment_id[:8]}.pdf",
         mime="application/pdf",
