@@ -89,28 +89,69 @@ class ExperimentResult:
             for j in self.done
         }
 
-    def scores(self, metric: str) -> dict[str, float]:
+    @property
+    def infer_seeds(self) -> list[str]:
+        """Every infer seed that appears in a finished job, in a stable order."""
+        return sorted(
+            {s for j in self.done for s in j["metrics"]}, key=lambda s: (len(s), s)
+        )
+
+    def duplicate_checkpoints(self) -> list[list[str]]:
+        """Groups of finished jobs with the same checkpoint hash: one model counted more than once."""
+        groups: dict[str, list[str]] = {}
+        for j in self.done:
+            if j.get("checkpoint_hash"):
+                groups.setdefault(j["checkpoint_hash"], []).append(job_id(j))
+        return [ids for ids in groups.values() if len(ids) > 1]
+
+    @staticmethod
+    def _values(job: dict, metric: str, infer_seeds: list[str] | None) -> list[float]:
+        """One checkpoint's scores for a metric: every infer seed, or only the chosen ones."""
+        runs = job["metrics"]
+        return [
+            v[metric]
+            for seed, v in runs.items()
+            if v.get(metric) is not None  # a missing or null score is skipped
+            and (infer_seeds is None or seed in infer_seeds)
+        ]
+
+    @staticmethod
+    def _summary(values: list[float]) -> dict[str, Any]:
+        """summarize(), or just the mean when there are too few values to measure variation."""
+        if len(values) >= 2:
+            return summarize(values)
+        return {"mean": values[0] if values else None, "std": None, "stable": None}
+
+    def scores(
+        self, metric: str, infer_seeds: list[str] | None = None
+    ) -> dict[str, float]:
+        """Score per checkpoint: the mean over all infer seeds, or over the chosen ones."""
         rows = {}
         for j in self.done:
-            values = [v[metric] for v in j["metrics"].values() if metric in v]
+            values = self._values(j, metric, infer_seeds)
             if values:
-                rows[job_id(j)] = mean(values)
+                rows[job_id(j)] = round(
+                    mean(values), 12
+                )  # drop float noise like 0.15000000000000002
         return rows
 
-    def stability(self) -> dict[str, dict[str, Any]]:
-        out = {}
-        for metric in self.metrics:
-            values = list(self.scores(metric).values())
-            out[metric] = (
-                summarize(values)
-                if len(values) >= 2
-                else {
-                    "mean": values[0] if values else None,
-                    "std": None,
-                    "stable": None,
-                }
-            )
-        return out
+    def stability(
+        self, infer_seeds: list[str] | None = None
+    ) -> dict[str, dict[str, Any]]:
+        """Stability across checkpoints (train seeds), per metric."""
+        return {
+            metric: self._summary(list(self.scores(metric, infer_seeds).values()))
+            for metric in self.metrics
+        }
+
+    def infer_stability(
+        self, metric: str, infer_seeds: list[str] | None = None
+    ) -> dict[str, dict[str, Any]]:
+        """Stability across infer seeds, per checkpoint."""
+        return {
+            job_id(j): self._summary(self._values(j, metric, infer_seeds))
+            for j in self.done
+        }
 
     def as_dict(self) -> dict[str, Any]:
         return {

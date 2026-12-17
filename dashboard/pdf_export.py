@@ -32,7 +32,9 @@ def pdf_table(frame):
     return Table([list(frame.columns)] + body, style=TABLE_STYLE, hAlign="LEFT")
 
 
-def build_pdf(experiment_id, status, matrix, metric, summary, table, figure):
+def build_pdf(
+    experiment_id, status, matrix, metric, summary, table, figure, infer_seeds=None
+):
     """Seed matrix, stability, seed scores and chart as an A4 PDF (bytes)."""
     styles = getSampleStyleSheet()
     stamped = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
@@ -56,7 +58,8 @@ def build_pdf(experiment_id, status, matrix, metric, summary, table, figure):
         Paragraph("SeedGuard - case study export", styles["Heading1"]),
         Paragraph(
             f"<b>Experiment</b>: {escape(str(experiment_id))}<br/>"
-            f"<b>Status</b>: {escape(str(status))} | <b>Exported</b>: {stamped}",
+            f"<b>Status</b>: {escape(str(status))} | <b>Exported</b>: {stamped}<br/>"
+            f"<b>Infer seeds</b>: {escape(', '.join(infer_seeds)) if infer_seeds else 'all'}",
             styles["Normal"],
         ),
         Paragraph(f"Seed matrix ({escape(str(metric))})", styles["Heading2"]),

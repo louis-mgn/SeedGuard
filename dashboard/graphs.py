@@ -24,9 +24,9 @@ def mean_and_spread(scores):
     return None, None
 
 
-def seed_scores_table(result, metrics, leads):
+def seed_scores_table(result, metrics, leads, infer_seeds=None):
     """One row per metric: the score of each train seed, mean, spread and the optional lead."""
-    scores = {metric: result.scores(metric) for metric in metrics}
+    scores = {metric: result.scores(metric, infer_seeds) for metric in metrics}
 
     seed_set = set()  # seeds seen in any metric
     for metric_scores in scores.values():
@@ -47,13 +47,13 @@ def seed_scores_table(result, metrics, leads):
     return pd.DataFrame(rows)
 
 
-def lead_vs_spread_chart(result, metrics, leads):
+def lead_vs_spread_chart(result, metrics, leads, infer_seeds=None):
     """Horizontal bars per metric: mean and seed spread, plus the claimed lead where one is given."""
     means = []
     spreads = []
     most_seeds = 0
     for metric in metrics:
-        scores = result.scores(metric)
+        scores = result.scores(metric, infer_seeds)
         mean, spread = mean_and_spread(scores)
         means.append(mean or 0.0)
         spreads.append(spread or 0.0)
@@ -71,6 +71,8 @@ def lead_vs_spread_chart(result, metrics, leads):
     title = (
         "Seed noise next to the claimed gain" if leads else "Mean score and seed spread"
     )
+    if infer_seeds:
+        title += f" (infer seeds {', '.join(infer_seeds)})"
 
     positions = np.arange(len(metrics))
     height = 0.8 / len(bar_sets)
