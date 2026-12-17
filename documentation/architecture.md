@@ -130,11 +130,40 @@ Shoulb probably return data structures that can be easily/directly turned into c
 
 #### Ledger
 
-It is the tamper-evident logbook. Every run is written as an entry that contains the hash of the previous entry and a signature, so changing one entry breaks every later one. It also produces the signed bundles used for exports. It is a blockchain method.
+It is a hash-chained logbook: each entry stores the previous entry's hash, so
+changing an entry breaks the chain. A separate checkpoint workflow signs the
+latest chain head and timestamps the checkpoint with OpenTimestamps. Signatures
+are on checkpoints, not individual entries; ledger verification and signed
+export bundles are not implemented yet.
 
 A ledger entry records the adapter name, the library version (model used), the git commit, and the container image digest, through the `fingerprint()` method of the adapter.
 
-Example of an ledger entry format
+The runner captures adapter provenance before starting a job and stores it in a
+versioned fingerprint envelope. If collection fails, the run continues with an
+explicit `unavailable` status and error. The database writer in
+`src/db/ledger.py` appends a SHA-256 hash-chained entry with the job result in
+the same transaction. Experiment creation records the spec and config hash as
+`EXPERIMENT_PREREGISTERED`; job entries include the responsible agent. Cancellation
+requests and terminal experiment states are logged, including queued experiments
+cancelled immediately and running experiments cancelled after lease expiry.
+Expired worker leases create a `LEASE_EXPIRED` event; because the worker may have
+died before reporting its active seed or fingerprint, those fields are marked
+unknown rather than recorded as a fabricated failed run. Duplicate job submissions
+do not add another entry.
+
+The `ledger-checkpoint.yml` workflow signs the latest ledger head with Ed25519
+and timestamps the checkpoint manifest using OpenTimestamps. It runs every 12
+hours and can also be dispatched after cancellation, terminal completion, or
+lease-recovery events. Manifests, signatures, public keys, and `.ots` proofs are
+stored in the private GitHub repository under `ledger-checkpoints/`. The private
+Ed25519 signing key is stored as an Azure Key Vault secret and retrieved by the
+GitHub Actions workflow through OIDC; it is not stored in PostgreSQL, Git, or
+GitHub Actions secrets. The workflow runner receives the key at runtime to sign
+the manifest.
+OpenTimestamps proofs may remain pending until a Bitcoin block confirms them.
+Ledger verification and a public read/export API are not implemented yet.
+
+Conceptual ledger entry format (the runtime payload is smaller)
 ```json
 {
   "index": 7,
