@@ -102,7 +102,7 @@ A **daemon** is a background program that runs automatically without direct user
 
 It lives on the login node of the AI-LAB cluster. Once started (also thanks to `watch.sh` running alongside it), it runs continuously in the background, periodically polling the SeedGuard API for queued jobs and automatically restarting itself if it crashes. The agent can only poll from the API, meaning that the backend on Azure can not push anything on the cluster. One agent leases whole experiments, runs the stopping loop, and submits Slurm jobs. Note that the agent does not train the model itself, it does not import adapters. 
 
-      
+*The following UML sequence diagram gives a simplified version of the workflow to report on the communicationn channels of the agent*
 ![simplified_agent_interaction](./agent_simplified_sequence_uml.png)
 
 We can recap how the agent communicates with the following table: 
@@ -238,12 +238,23 @@ in two so the logic can be tested without a cluster:
 | Resources per job (GPUs, memory, time) | the adapter's manifest, same copy |
 | Maximum parallel jobs, images, paths | the agent's own configuration |
 
+Stopping rule description:
+| Field | Meaning |
+|-------|---------|
+| `metric` | Which metric to average over infer seeds (default: first in spec) |
+| `min_seeds` | Do not stop before this many **completed** seeds |
+| `max_seeds` | Hard cap on completed seeds |
+| `batch_size` | How many new seeds to launch per decide step |
+| `stability_threshold` | Case-1 stability check (see `src/scheduler/stopping.py`) |
+
+
 Copying the rule into the experiment fixes it before any result exists, and later edits to a manifest do not change a running or past experiment.
 
 #### The decision rule
 
 Each finished seed gets one score: **the mean of the metric over its inference seeds**.
 Only completed seeds count. A failed seed is recorded but does not count towards `min_seeds` or `max_seeds`, and is not picked again.
+It calls functions from `src/scheduler/stopping.py` and `src/stats/stability.py`.
 
 `decide` then applies, in this order:
 
@@ -382,82 +393,20 @@ It can tell us different things:
 
 Note that the spread is not enough to conclude statistically anything, a ratio lead/standard deviation could be a useful descriptive indicator. BUT, we should not interpret a ratio above 1, 2, or 3 as proof of statistical significance. The ratio alone doesn't account for sample size or uncertainty in the estimated improvement.
 
-Instead of measuring the variability of the new model alone, measure the improvement over the baseline for each seed is a better take. So computing the improvement for each seed (New model - baseline), then calculate mean improvement, the std and confidence interval. 
+/!\ It would seem that this graph with the comparison Lead vs Spread is dropped since it's not significant enough /!\
+
+**Instead**, we choose to visualise the mean coupled with the std of a given metric, compared with its baseline. So in one graph, it answers :
+
+1. Is my model performing better than the baseline?
+2. Is the improvement large compared with the variability across seeds?
+
+Instead of measuring the variability of the new model alone, we measure the improvement over the baseline for each seed is a better take. So computing the improvement for each seed (New model - baseline), then calculate mean improvement, the std and confidence interval. It has been implemented (some additional columns in a table + a graph of confidence interval for each metric). 
 
 **We should compare at least 5 seeds to have some statistical significance. Best scenario would be 20-30. For that, we need to modify resources and stopping info in the manifests!**
 
 ---
 ---
 ---
-## Architecture Schema
-
-The whole point of this system is to be **model-agnostic**: it can works with any model (as long as the adapter for it has been fully implemented). Thus making it scalable (as many models as we want) and very usable (a contributor could implement an adapter for its own personal model).
-
-| Place	| Process | What it does |
-|----------|------| -------------|
-| Azure |	FastAPI + Postgres |	Queue, lease, heartbeat, store results. Does not train. |
-| Login node | python -m agent.slurm_agent --backend slurm |	Leases work, calls decide(), submits and watches Slurm jobs, posts JSON. |
-| Compute node |	sbatch → singularity exec → python -m runner.run |	One train seed, all inference seeds, one seedN.json. |
-
-
-Streamlit (the dashboard). It runs wherever you start streamlit run: your laptop, or a small server. It contains no logic and no secrets that matter. It talks only to the API over HTTPS: upload YAML, list experiments, poll for status, draw charts from GET /experiments/{id} and /jobs. If the dashboard host is down, nothing else is affected.
-
-API + Postgres (Azure). Stateless HTTP service plus the database. It validates specs (importing only manifests, never executors), stores everything, and holds the lease state. It never contacts the cluster. Its only knowledge of the cluster is what agents post.
-
-Agent (cluster login node). The only component that straddles both worlds. It needs outbound HTTPS to Azure, and local access to Slurm and the shared filesystem. It runs the stopping loop (decide), writes the spec file, submits jobs, polls sacct, reads result files, and posts them. It holds almost no state; on restart it rebuilds from the API's finished list, files on disk and Slurm job names.
-
-Slurm and GPU nodes. Slurm is the cluster's own scheduler; you don't run it. For each seed it starts singularity exec ... python -m runner.run. Inside the container: the runner loads the adapter named in the spec, which runs ECR as a subprocess, computes metrics and writes one JSON file. The node never contacts Azure or the agent.
-
-Shared filesystem. The only channel between agent and node: spec.yaml in, seedN.json out, plus logs and checkpoints.
-
-What lives where, by data type:
-
-| Data	             | Where     |
-| :----------------- | :-------- | 
-|Specs, experiments, results, decisions, ledger |	Postgres on Azure |
-|Spec file for a run, result JSON, logs |	Shared filesystem on the cluster |
-|Checkpoints (large)	| Shared filesystem on the cluster, referenced by hash |
-|Images (.sif) |	Shared filesystem on the cluster |
-|Manifests (rules, resources) | In the code; copied into experiments at creation |
-|Tokens	| Azure app settings and the agent's environment |
-
-
-
-7. Things worth saying in your justification
-Immutability and snapshots make results auditable: spec by hash, the rule at the time, every attempt.
-The result blob keeps the system model-agnostic: a new adapter needs no schema change.
-Leases make a dead agent recoverable without an operator.
-Idempotent writes via the unique key make network retries safe.
-Pull-based agent means the cluster stays closed to inbound traffic.
-
-
-Cloud holds experiments and results; a login-node agent pulls work, decides how many seeds to run, and launches one containerized SeedGuard runner job per seed — adapters never talk to Slurm or Azure.
-
-
----
----
----
-## Workflow 
-### Life cycle of an experiment 
-
-Lifecycle: queued → lease → running → completed | failed | cancelled; lease expiry without heartbeat → back to queued.
-
-queued ──lease──► running ──complete──► completed | failed
-   ▲                 │  └─cancel flag──► cancelled
-   └─lease expires───┘   (no heartbeat)
-
-
-
-6. One flow, end to end
-You upload a YAML in Streamlit. It parses it and calls POST /experiments.
-The API validates (spec, then manifest), inserts the specs row (or reuses the hash) and an experiments row with the manifest's rule and resources, status queued.
-The agent's next lease call (every ~30 s) claims it with a locking query and gets the spec, rule, resources and any finished seeds. Status becomes running.
-The agent calls decide(), posts the decision, writes spec.yaml, submits one sbatch per seed and polls.
-Each node runs the runner, which writes seedN.json and exits.
-The agent reads each file as it appears and posts it. The API inserts an experiment_jobs row.
-When the batch is finished the agent runs decide() again: another batch, or stop.
-The agent posts complete, the API sets the final status, completed_at and stop_info.
-Streamlit, polling GET /experiments/{id}, shows the seed matrix and stability, and you can read the decisions that explain why it stopped.
 
 ## AI-Lab & Singularity 
 ### Singularity
@@ -492,7 +441,9 @@ AI-LAB offers two methods for running jobs:
 - sbatch - Batch jobs for longer computations
 
 ---
+
 **Workflow inside the cluster**: the agent receives a training or evaluation job from SeedGuard API, it looks up the corresponding image path  (pulled beforehand). Then the agent generates and submits a SLURM batch Script to the compute queue. SLURM allocates a compte node with GPU, the job starts the container so the code runs inside container's environment while saving checkpoints back in a Ceph storage mounted on the cluster. 
+
 ---
 
 Ceph is a free, open-source software-defined storage platform that combines object, block, and file storage into a single distributed cluster on standard hardware
@@ -509,9 +460,111 @@ With this setup, we are able to pull in `$HOME/agent-bundle` all the files, scri
 ---
 ---
 ---
+
+## Architecture Schema
+
+The whole point of this system is to be **model-agnostic**: it can works with any model (as long as the adapter for it has been fully implemented). Thus making it scalable (as many models as we want) and very usable (a contributor could implement an adapter for its own personal model).
+
+| Place	| Process | What it does |
+|----------|------| -------------|
+| Streamlit Cloud | HTTPS | Host the dashboard (frontend) |
+| Azure |	FastAPI + Postgres |	Queue, lease, heartbeat, store results. Does not train. |
+| Login node | python -m agent.slurm_agent --backend slurm |	Leases work, calls decide(), submits and watches Slurm jobs, posts JSON. |
+| Compute node |	sbatch → singularity exec → python -m runner.run |	One train seed, all inference seeds, one seedN.json. |
+  
+      
+The table directly above is a recap of the following paragraphs.
+### Frontend
+#### Dashboard
+
+It runs on Streamlit Community Cloud. It contains no logic and no secrets that matter. It talks only to the API over HTTPS: upload YAML, fill-in form, list experiments, poll for status, draw charts from data from GET /experiments/{id}. If the dashboard host is down, nothing else is affected.
+
+
+### Backend 
+#### API + Postgres (Azure) 
+
+Stateless HTTP service plus the database. It validates specs (importing only manifests, never executors), stores everything, and holds the lease state. It never contacts the cluster. Its only knowledge of the cluster is what agents post.
+
+#### Agent (cluster login node) 
+
+The only component that straddles both worlds. It needs outbound HTTPS to Azure, and local access to Slurm and the shared filesystem. It runs the stopping loop (decide), writes the spec file, submits jobs, polls sacct, reads result files, and posts them (by building the backend notably). It holds almost no state; on restart it rebuilds from the API's finished list, files on disk and Slurm job names. The agent pulls work, decides how many seeds to run, and launches one containerized SeedGuard runner job per seed — adapters never talk to Slurm or Azure.
+
+#### Slurm and GPU nodes 
+
+Slurm is the cluster's own scheduler, not run by us. For each seed it starts `singularity exec ... python -m runner.run`. Inside the container: the runner loads the adapter named in the spec, which runs ECR as a subprocess, computes metrics and writes one JSON file. The node never contacts Azure or the agent.
+
+#### Shared filesystem 
+
+The only channel between agent and node: spec.yaml in, seedN.json out, plus logs and checkpoints.
+
+  
+**What lives where, by data type:**
+
+| Data	             | Where     |
+| :----------------- | :-------- | 
+|Specs, experiments, results, decisions, ledger |	Postgres on Azure |
+|Spec file for a run, result JSON, logs |	Shared filesystem on the cluster |
+|Checkpoints (large)	| Shared filesystem on the cluster, referenced by hash |
+|Images (.sif) |	Shared filesystem on the cluster |
+|Manifests (rules, resources) | In the code; copied into experiments at creation |
+|Tokens	| Azure app settings and the agent's environment |
+
+
+#### RECAP SCHEMA
+
+![]()
+
+
+---
+---
+---
+## Workflow 
+### Life cycle of an experiment 
+
+UML state machine diagram: statuses for an experiment
+
+![uml diagram state machine](./uml_state_machine_diagram.drawio.png)
+
+
+
+### One flow, end to end
+1. Upload a YAML in Streamlit and/or fill in the form. 
+2. It parses it and calls POST /experiments.
+3. The API validates (spec, then manifest), inserts the specs row (or reuses the hash) and an experiments row with the manifest's rule and resources, status queued.
+4. The agent's next lease call (every ~30 s) claims it with a locking query and gets the spec, rule, resources and any finished seeds. Status becomes running.
+5. The agent calls decide(), writes spec.yaml, submits one sbatch per seed and polls.
+6. Each node runs the runner, which writes seedN.json and exits.
+7. The agent reads each file as it appears and posts it. The API inserts an experiment_jobs row.
+8. When the batch is finished the agent runs decide() again: another batch, or stop.
+9. The agent posts complete, the API sets the final status, completed_at and stop_info.
+10. Streamlit, polling GET /experiments/{id}, shows the seed matrix and stability, as well as other stats, and you can read the decisions that explain why it stopped.
+
+
+/!\ Some workflow explanations are dispersed in the document for very specific parts. Especially in the paragraphs AI-Lab and Basckend, that explain what happens between steps 4 and 5. /!\ 
+
+## File map (quick jump)
+
+
+```
+agent/slurm_agent.py            # lease loop + API client
+runner/run.py                   # one seed → JSON
+src/api/main.py                 # FastAPI routes
+src/db/experiments.py           # Postgres queue / lease / jobs
+src/scheduler/decide.py         # pure stopping / next batch
+src/scheduler/experiment.py     # decide + backend loop
+src/scheduler/backends/base.py  # Backend protocol
+src/scheduler/backends/process.py
+src/scheduler/backends/slurm.py
+src/adapters/dummy/             # smoke adapter
+src/adapters/ecr/               # Mode A ECR + scoring + workdir
+documentation/ailab-singularity.md
+documentation/seedguard-option2-team-plan.md
+```
+
+
 ## 3 main axes 
 
-Recap the features implemented for each part of the project + various remarks (for instance what is lacking, ideas for potential further development)
+Recap the features implemented for each part of the project + various remarks (for instance what is lacking, ideas for potential further development). 
 
 ### Scalability 
 
@@ -529,6 +582,15 @@ The seed matrix refers to the following example :
 **Worth bearing in mind : training seed produces a checkpoint and inference seed only affects what happens when you evaluate that checkpoint, so 5 checkpoints 5 times each in this example (training axis is where we save cost while inference axis is cheap and can be run in full)**
 
 
+Things worth saying in your justification
+Immutability and snapshots make results auditable: spec by hash, the rule at the time, every attempt.
+The result blob keeps the system model-agnostic: a new adapter needs no schema change.
+Leases make a dead agent recoverable without an operator.
+Idempotent writes via the unique key make network retries safe.
+Pull-based agent means the cluster stays closed to inbound traffic.
+
+
+
 #### What is missing ? 
 
 [17:10, 09/12/2026] Cosmin: Tbh now thinking about it, it would be better if we were to have a tab where we display each seed and what kind of config it was trained on and store each seed in the db
@@ -538,11 +600,67 @@ The seed matrix refers to the following example :
 [17:11, 09/12/2026] Cosmin: But again, this is advanced stuff and we can mention it in the report
 
 ### Security 
+#### Various features improving security
 
-SIF supports security and integrity through the ability to cryptographically sign a container, creating a signature block within the SIF file which can guarantee immutability and provide accountability as to who signed it
+- tokens for agents: 
+
+- SIF supports security and integrity through the ability to cryptographically sign a container, creating a signature block within the SIF file which can guarantee immutability and provide accountability as to who signed it
 
 prevent users from escalating privileges once they are inside of a container
 
+
+#### Ledger and anchor 
+
+It is the tamper-evident logbook. Every run is written as an entry that contains the hash of the previous entry and a signature, so changing one entry breaks every later one. It also produces the signed bundles used for exports. It is a blockchain method.
+
+A ledger entry records the adapter name, the library version (model used), the git commit, and the container image digest, through the `fingerprint()` method of the adapter.
+
+The database writer in `src/db/ledger.py` appends a SHA-256 hash-chained entry
+when a new experiment job result is saved. The job result and ledger entry share
+one database transaction; duplicate job submissions do not add another entry.
+Entries are not signed or externally anchored yet.
+
+Example of an ledger entry format
+```json
+{
+  "index": 7,
+  "type": "RUN",  //can be PREREGISTRATION (before any job start), RUN, ABORTED/FIALED, VERDICT
+  "experiment_id": "exp12",
+  "prev_hash": "sha256:9f2c...e1",
+  "timestamp": "2026-10-07T14:32:05Z",
+
+  "run": {
+    "job_id": "exp12-cfgA-seed3",
+    "config_hash": "sha256:41ab...c9",
+    "train_seed": 3,
+    "split_seed": 0,
+    "infer_seeds": [1, 2, 3, 4, 5],
+    "status": "completed"
+  },
+
+  "provenance": {
+    "adapter": "recsys",
+    "backbone": "BPR",
+    "library": "recbole==<version>",
+    "git_commit": "a1b2c3d",
+    "container_digest": "sha256:77de...02",
+    "dataset_hash": "sha256:ab12...f0",
+    "split_hash": "sha256:5c6d...a8",
+    "determinism_check": "passed"
+  },
+
+  "results": {
+    "checkpoint_hash": "sha256:e3f4...19",
+    "metrics": {
+      "ndcg@10": [0.312, 0.311, 0.313, 0.312, 0.310],
+      "recall@10": [0.201, 0.200, 0.202, 0.201, 0.199]
+    }
+  },
+
+  "entry_hash": "sha256:c0de...5a",
+  "signature": { "alg": "ed25519", "key_id": "worker-03", "value": "base64..." }
+}
+```
 
 ## Not implemented 
 ### The 2nd study case of SeedGuard : Model-selection stability
