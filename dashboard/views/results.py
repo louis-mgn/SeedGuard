@@ -262,11 +262,21 @@ leads = {
 
 seed_ids = _train_seed_ids(result, metrics)
 st.subheader("Baseline per train seed")
-st.caption(
-    "For the mean of d chart, type each train seed's own baseline score. "
-    "Fill a metric's whole row, or leave it empty. "
-    "The claimed lead above is only a fallback for R when this row is empty."
-)
+if len(seed_ids) < 2:
+    st.caption(
+        "This experiment only has "
+        f"{len(seed_ids)} scored train seed"
+        f"{'' if len(seed_ids) == 1 else 's'}. "
+        "Mean of d needs at least 2 seeds (sample std and the 95% CI). "
+        "Select a completed run with several train seeds in the table above "
+        "(for example dummy / linear seeds 1, 2, 3)."
+    )
+else:
+    st.caption(
+        "For the mean of d chart, type each train seed's own baseline score. "
+        "Fill a metric's whole row, or leave it empty. "
+        "The claimed lead above is only a fallback for R when this row is empty."
+    )
 baselines: dict[str, dict[str, float]] = {}
 if seed_ids:
     saved_baselines = st.session_state.setdefault("saved_baselines", {}).get(
@@ -322,7 +332,14 @@ st.caption(graphs.R_CAPTION_TEXT)
 
 mean_d_figure = graphs.mean_of_d_chart(result, metrics, baselines)
 st.subheader("Mean of d with 95% CI")
-if mean_d_figure is None:
+if mean_d_figure is None and len(seed_ids) < 2:
+    st.info(
+        "Nothing to draw yet: this run has fewer than 2 train seeds, so there "
+        "is no sample standard deviation or confidence interval of d. "
+        "In the experiment table above, pick a completed run with at least "
+        "2 seeds (dummy seeds 1–3 or distilbert seeds 1–3 work)."
+    )
+elif mean_d_figure is None:
     st.info(
         "Fill every train-seed cell for a metric in the baseline table above. "
         "Then this chart shows mean(d) with its 95% confidence interval and a "

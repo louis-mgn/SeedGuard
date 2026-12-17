@@ -104,6 +104,18 @@ class GraphTests(unittest.TestCase):
         self.assertIn("Mean of d", axes.get_title(loc="left"))
         self.assertIsNone(mean_of_d_chart(result, ["auc"], None))
 
+    def test_mean_of_d_chart_needs_at_least_two_seeds(self):
+        from dashboard.graphs import mean_of_d_chart
+
+        result = ExperimentResult(
+            "exp-1",
+            [job(0, **{"1": {"accuracy": 0.87}})],
+        )
+        # A complete one-seed baseline is still not enough for a CI of the mean.
+        self.assertIsNone(
+            mean_of_d_chart(result, ["accuracy"], {"accuracy": {"0": 0.80}})
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
