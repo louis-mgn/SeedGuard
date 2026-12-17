@@ -1,22 +1,5 @@
 /* Styling Streamlit's theme can't do. Loaded on every page by app.py. */
 
-/*
- * Dark-only surface tokens — match .streamlit/config.toml and
- * dashboard/graphs.py ChartTheme DARK (page + charts + PDF).
- */
-:root {
-  --sg-bg-dark: #0e1117;
-  --sg-secondary-dark: #262730;
-  --sg-text-dark: #fafafa;
-  --sg-muted-dark: #a3a8b4;
-  --sg-lead-dark: #2ec4b6;
-  --sg-spread-dark: #e89c3f;
-
-  --sg-chart-bg: var(--st-background-color, var(--sg-bg-dark));
-  --sg-chart-panel: var(--st-background-color, var(--sg-bg-dark));
-  --sg-chart-ink: var(--st-text-color, var(--sg-text-dark));
-}
-
 /* Red cancel button: the button created with key="cancel" */
 .st-key-cancel button {
     background: #dc2626;

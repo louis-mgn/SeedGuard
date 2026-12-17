@@ -6,7 +6,6 @@ from dataclasses import asdict
 from typing import Any
 
 from fastapi import APIRouter, HTTPException
-from pydantic import BaseModel
 
 from src.api.shared import list_adapters, load_manifest
 from src.db import agents as agents_db
@@ -14,17 +13,8 @@ from src.db import connect, experiments
 from src.results import ExperimentResult
 from src.spec import checkpoints
 from src.spec.schema import Spec
-from src.stats.dashboard import case_table, dashboard_stats, lead_vs_spread
 
 router = APIRouter()
-
-
-class ExperimentStatsBody(BaseModel):
-    """Optional paper leads, per-seed baselines, and a metric filter."""
-
-    leads: dict[str, float] | None = None
-    baselines: dict[str, dict[str, float]] | None = None
-    metrics: list[str] | None = None
 
 
 @router.get("/adapters")
@@ -159,47 +149,3 @@ def cancel_experiment(experiment_id: str) -> dict[str, Any]:
             )
         connection.commit()
     return {"experiment_id": experiment_id, "cancel_requested": True}
-
-
-def _experiment_result(experiment_id: str) -> ExperimentResult:
-    """Load jobs from the DB and wrap them as ``ExperimentResult``."""
-    with connect() as connection:
-        detail = experiments.get_experiment(connection, experiment_id)
-        if detail is None:
-            raise HTTPException(status_code=404, detail="Experiment not found.")
-        jobs = experiments.list_experiment_jobs(connection, experiment_id)
-    return ExperimentResult.from_detail({**detail, "jobs": jobs})
-
-
-@router.post("/experiments/{experiment_id}/stats/case-table")
-def post_case_table(
-    experiment_id: str, body: ExperimentStatsBody = ExperimentStatsBody()
-) -> dict[str, Any]:
-    """Seed score table ready for the dashboard case-study view."""
-    result = _experiment_result(experiment_id)
-    return case_table(result, leads=body.leads, metrics=body.metrics)
-
-
-@router.post("/experiments/{experiment_id}/stats/lead-vs-spread")
-def post_lead_vs_spread(
-    experiment_id: str, body: ExperimentStatsBody = ExperimentStatsBody()
-) -> dict[str, Any]:
-    """Paired bar-chart series: claimed lead (or mean) vs seed spread."""
-    result = _experiment_result(experiment_id)
-    return lead_vs_spread(
-        result, leads=body.leads, baselines=body.baselines, metrics=body.metrics
-    )
-
-
-@router.post("/experiments/{experiment_id}/stats")
-def post_dashboard_stats(
-    experiment_id: str, body: ExperimentStatsBody = ExperimentStatsBody()
-) -> dict[str, Any]:
-    """Bundle case-table + lead-vs-spread + stability for one experiment."""
-    result = _experiment_result(experiment_id)
-    return dashboard_stats(
-        result,
-        leads=body.leads,
-        baselines=body.baselines,
-        metrics=body.metrics,
-    )

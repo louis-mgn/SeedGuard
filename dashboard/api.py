@@ -39,63 +39,6 @@ def get_experiment(experiment_id: str) -> dict:
     return send_request("GET", "/experiments/" + experiment_id)
 
 
-def _stats_body(
-    leads: dict[str, float] | None,
-    baselines: dict[str, dict[str, float]] | None,
-    metrics: list[str] | None,
-) -> dict:
-    body: dict = {}
-    if leads is not None:
-        body["leads"] = leads
-    if baselines is not None:
-        body["baselines"] = baselines
-    if metrics is not None:
-        body["metrics"] = metrics
-    return body
-
-
-def experiment_stats(
-    experiment_id: str,
-    *,
-    leads: dict[str, float] | None = None,
-    baselines: dict[str, dict[str, float]] | None = None,
-    metrics: list[str] | None = None,
-) -> dict:
-    return send_request(
-        "POST",
-        f"/experiments/{experiment_id}/stats",
-        body=_stats_body(leads, baselines, metrics),
-    )
-
-
-def case_table_stats(
-    experiment_id: str,
-    *,
-    leads: dict[str, float] | None = None,
-    baselines: dict[str, dict[str, float]] | None = None,
-    metrics: list[str] | None = None,
-) -> dict:
-    return send_request(
-        "POST",
-        f"/experiments/{experiment_id}/stats/case-table",
-        body=_stats_body(leads, baselines, metrics),
-    )
-
-
-def lead_vs_spread_stats(
-    experiment_id: str,
-    *,
-    leads: dict[str, float] | None = None,
-    baselines: dict[str, dict[str, float]] | None = None,
-    metrics: list[str] | None = None,
-) -> dict:
-    return send_request(
-        "POST",
-        f"/experiments/{experiment_id}/stats/lead-vs-spread",
-        body=_stats_body(leads, baselines, metrics),
-    )
-
-
 def cancel_experiment(experiment_id: str) -> dict:
     return send_request("POST", "/experiments/" + experiment_id + "/cancel")
 
