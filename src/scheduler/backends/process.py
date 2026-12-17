@@ -1,4 +1,4 @@
-"""Local Mode-A backend: one ``python -m runner.run`` subprocess per seed.
+"""Local LEGACY backend: one ``python -m runner.run`` subprocess per seed.
 
 Use this on a laptop / login node to prove the experiment loop without Slurm.
 Same JSON contract as the Slurm backend.

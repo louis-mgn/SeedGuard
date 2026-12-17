@@ -156,44 +156,180 @@ File-wise, we have:
 | `src/scheduler/backends/base.py` | Backend protocol |
 | `src/scheduler/backends/process.py` | `LocalProcessBackend` — `python -m runner.run` per seed |
 | `src/scheduler/backends/slurm.py` | `SlurmBackend` — sbatch + singularity |
-| `src/scheduler/experiment.py` | Loop driven by `decide()` |
+| `src/scheduler/experiment.py` | Loop driven by `decide()`, acts as the "brain" of the agent |
 | `agent/slurm_agent.py` | Lease / heartbeat / post / complete |
 
 **RECAP: the agent leases whole experiments, runs decide() + a backend, posts results.**
 
 ### Adapters
 
-The precise description of the backbone models used is in the report. Here is only the overview of how this entity works. 
+The precise description of the backbone models (linear regression in `/dummy`, ECR in `/ecr` and distliBERT inside `/distilbert`) used is in the report. Here is only the overview of how this entity works. 
 
-Each job is a container with a fixed entrypoint, run by the job runner. SeedGuard only talks to the model through a small **contract**:
-- `train(config, train_seed, split_seed)` returns a checkpoint plus its learning-curve metrics.
-- `evaluate(checkpoint, infer_seed)` returns a dictionary of metric values that can be used that the stats engine.
+An adapter translates between SeedGuard and one model family. SeedGuard never calls a model directly: for each training seed, the agent generates a Slurm batch script and submits it. On the GPU node, that script **starts the adapter's container image** (singularity exec) and runs the same command for every adapter (model-agnostic property): `python -m runner.run <spec> --train-seed <N> --out <result.json>`. The runner loads the adapter named in the spec, calls train, evaluate and fingerprint, and writes the result file, which the agent reads back. Supporting a new model family therefore changes only the image and the adapter, not the agent, the API or the scheduler.
 
-Each model family gets an adapter that implements this contract and declares which metrics make sense for it. Acts as a translator between SeedGuard and each model family. Each one implements the same two functions, train(...) and evaluate(...), and declares which metrics are valid for it. To support a new model, you write a new adapte
+#### The contract
 
-Has 4 jobs :
-- Load a model and data using the user's config. It reads the hyperparameters (learning rate, embedding size, etc.) and the dataset.
-- Control every random source from the seeds it receives.
-- Compute the metrics that are valid for this model family
-- Return a standard result
+- `train(spec, train_seed, split_seed)` trains one model and returns a `TrainResult`
+  (checkpoint path and hash, split hash, learning curve). The split seed is an unused input that stayed from the first iteration (out of scope of study).
+- `evaluate(result, infer_seed, metrics)` evaluates that trained model with one
+  inference seed and returns `{metric_name: value}`.
+- `fingerprint()` returns what is needed to reproduce the run (library versions,
+  code commit, dataset hash), for logging.
 
-For each family, the adapter must say which sources of randomness exist and which seed controls each one. For instance,
-- the training seed for weight initialization, data order/batching, training-time sampling
-- the infer seed for evaluation sampling, generation
+The runner calls these, adds checks (determinism, whether the inference seed has
+any effect), and writes one standard JSON result per training seed.
 
-Each adpater has at least 2 mandatory files:
-- `manifest.py`: pure Python with no heavy imports. It holds the supported backbones, allowed parameters, valid metrics, the stochastic sources, the resources and stopping data. Used to get information about an adapter.
-- `executor.py`: 
+#### What an adapter is responsible for
 
-To implement completely a new adapter, a `.def` file is also needed. The agents are then updated to support the new adapter.
+- Loading the model and data from the user's config (hyperparameters, dataset).
+- Controlling every random source from the seeds it receives.
+- Computing only the metrics that are valid for its family.
+- Declaring its sources of randomness and which seed controls each one, for example:
+  - train seed: weight initialization, data order, training-time sampling...
+  - infer seed: evaluation sampling, generation...
+
+#### Files
+
+Every adapter has two mandatory files:
+
+- `manifest.py`: plain declarations, with no heavy imports (never the model library).
+  It lists the supported backbones and their allowed hyperparameters, the valid
+  metrics, the stochastic sources, the resources a job needs (GPUs, memory, time
+  limit) and the default seed-stopping rule. The API and dashboard import it to
+  validate specs and to offer metrics; the values for resources and stopping are
+  copied into each experiment when it is created.
+- `executor.py`: implements `train`, `evaluate` and `fingerprint`. It may import
+  the heavy libraries, and only runs inside the adapter's container.
+
+To make an adapter runnable on the cluster you also need:
+
+- a `.def` file building its container image (one image per adapter, so
+  dependencies of different libraries cannot conflict). The image must include
+  what the runner needs: SeedGuard's dependencies and a compatible Python;
+- the image registered with the agent (`--image <adapter>=<path to .sif>`).
+  No agent code changes.
 
 ### Scheduler
 
-??? 
+The scheduler decides how many training seeds an experiment needs and runs them.
+Its goal is to stop as soon as the metrics are stable across seeds, rather than
+always training every seed in the list (about 3 h 45 min per seed for ECR).
+
+It is not a separate service. It runs inside the agent on the cluster, and is split
+in two so the logic can be tested without a cluster:
+
+- **The decision** (`decide`) is a pure function (=the function return values are identical for identical arguments + no side effects). Its inputs are the experiment's seed pool, the results of the seeds already finished, the stopping rule and the metric. It reads and writes nothing, and returns either `run <seeds>` or `stop`, with the reason and the numbers behind it.
+- **The execution** (the agent's loop, in `run_experimentin()`, `src/scheduler/experiment.py`) calls `decide`, submits the chosen seeds to Slurm, waits for them, posts each result to the API, and calls `decide` again.
+
+#### The loop
+
+1. Ask `decide` what to do, given the results so far (none at the start).
+2. If `run`: submit one Slurm job per seed, all at once so they run in parallel, and wait until the whole batch is finished.
+3. Post each seed's result as it arrives. Go back to step 1.
+4. If `stop`: report the experiment as completed, with the stop reason.
+
+#### Inputs
+
+| Input | Source |
+|---|---|
+| Seed pool (`seeds.train`) | the user's specs |
+| Metric to judge | the first metric of the spec, unless the rule names one |
+| Stopping rule: `min_seeds`, `max_seeds`, `batch_size`, `stability_threshold` | the adapter's manifest, copied into the experiment when it is created |
+| Resources per job (GPUs, memory, time) | the adapter's manifest, same copy |
+| Maximum parallel jobs, images, paths | the agent's own configuration |
+
+Copying the rule into the experiment fixes it before any result exists, and later edits to a manifest do not change a running or past experiment.
+
+#### The decision rule
+
+Each finished seed gets one score: **the mean of the metric over its inference seeds**.
+Only completed seeds count. A failed seed is recorded but does not count towards `min_seeds` or `max_seeds`, and is not picked again.
+
+`decide` then applies, in this order:
+
+1. **Stop, `reached_max_seeds`**: the number of completed seeds reached the cap (`max_seeds`, or the size of the seed pool).
+2. **Stop, `seed_pool_exhausted`**: no unused seed is left.
+3. **Run**: fewer than `min_seeds` completed seeds, so a stability test would not be meaningful yet. The batch is large enough to reach `min_seeds`.
+4. **Stop, `scores_stable`**: with at least `min_seeds` scores, the relative standard deviation (std / |mean|) is at most `stability_threshold`.
+5. **Run, `scores_unstable`**: otherwise launch another batch of `batch_size` seeds, never exceeding the cap.
+
+Seeds are taken in the order of the user's list.
+
+#### Failures and restarts
+
+- A seed whose runner reports `failed` is a result, not a scheduling problem, and
+  it is not retried.
+- A seed with no result file (node fault, out of memory, time limit) is
+  resubmitted once, excluding the node that failed. Each try is stored as an
+  attempt.
+- The loop keeps no state of its own. After an agent restart it rebuilds from the
+  results stored in the API, the result files on disk, and the Slurm jobs found by
+  name, then calls `decide` again.
+- A cancel request, delivered with the heartbeat, cancels the experiment's Slurm
+  jobs.
+
+#### Limits
+
+- Seeds of one batch run in parallel, up to the agent's maximum number of jobs.
+- Only the across-seed question ("do we need another seed?") is handled. **Stopping a single training early is not implemented.**
+
+The **early stopping** has not been implemented by lack of time (though the callback `on_epoch` in the adapters was for this purpose). We would have used a patience counter (= a number that tracks how many epochs in a row the model has failed to improve) based on whether a monitored metric (probably validation loss) improves.
+
+On each epoch: 
+- track the best validation loss seen so far (best_val_loss).
+- if the new validation loss is lower than best_val_loss (optionally by at least a small threshold called min_delta), 
+    - update best_val_loss, save the model weights, and reset the counter to 0.
+    - if it doesn't improve, add 1 to the counter.
+
+Once the counter hits the patience value (for example, 5 epochs in a row with no improvement), training stops and we restore the best saved weights.
 
 ### Runner 
-???
 
+The runner (`runner/run.py`) executes **one job: one training seed and all of its inference seeds**. In the use case with AI-Lab, it runs on a compute node (but lives on the login node with alongside the agent), inside the adapter's container. It is started by the Slurm script the agent generates. 
+
+The runner:
+
+1. Reads and validates the spec, loads the adapter named in it, and checks the spec
+   against the adapter's manifest.
+2. Trains with the given seed, then evaluates the trained model with every
+   inference seed in the spec.
+3. Runs the adapter's checks: determinism (same checkpoint and seed twice) and
+   whether the inference seed has any effect.
+4. Records the adapter's fingerprint, and where it ran (Slurm job id, node, code
+   commit, image digest).
+5. Writes one JSON result file, atomically, and exits with code 0 if the job
+   completed and 1 if it failed.
+
+A crash never propagates: the runner catches it and writes a result with `status: "failed"`, the stage that failed and the traceback, keeping any partial results (for example metrics computed before a later step failed). The only case with no result file is when the process is killed from outside (out of memory, time limit, node fault), which the agent detects through Slurm.
+
+The runner is the same for every adapter. Communication is only through files: the spec comes in, the result JSON goes out.
+
+### Backend 
+
+Already partly mentioned in the agent. The backend is built by the agent, that is itself backend-agnostic, since it receives a generic job request from the SeedGuard Azure API (e.g., run adapter ecr in train or eval mode) and hands that job to a configured backend via `--backend <name>`.
+
+**Workflow wise**: `slurm_agent` (host) runs `SlurmBackend`, which calls `sbatch` to launch `singularity exec` (compute node), which runs `runner.run` (inside the `.sif` container) using your repo files bind-mounted from the host.
+
+We have a local and cluster AI-Lab backends. The `SlurmBackend` is our main one, so we focus on it, even though the functioning is the same for the other one. So, `SlurmBackend` translates a batch of experiment seeds into SLURM jobs running inside a Singularity container. It implements a shared `Backend` protocol (with` LocalProcessBackend` as the non-cluster alternative for laptops/Windows).
+
+#### Key design principle: crash-resilience & fixed paths
+
+Every experiment writes to deterministic paths (`workdir/jobs/seedN.*`, where `seedN.sbatch`, `seedN.log`, and `seedN.json` live alongside a frozen `workdir/spec.yaml`). Because job names are also deterministic (`sg-<exp_id[:8]>-seedN`), if the agent crashes or restarts mid-experiment, it can safely recover without re-running completed or active work:
+- Already finished: Reuses an existing `seedN.json` that wasn't posted to the API yet.
+- Still running/queued: Queries `squeue` to adopt the existing SLURM job ID.
+- Not started: Submits a new `sbatch` job.
+
+#### Lifecycle for `run_batch`
+
+1. Freeze configuration: Dumps the experiment spec to `workdir/spec.yaml` so every seed uses the exact same configuration.
+
+2. Reconcile and submit: Checks each seed for an existing job (`_find_queued`) or finished JSON (`seedN.json`). Remaining seeds are queued via `_submit()`, respecting `max_parallel` if set (0 = submit all at once).
+
+3. Poll and cancel: Every `poll_seconds` (default 30s), checks `should_stop()` (cancelling active jobs via `scancel` if the experiment is aborted) and polls `squeue` (`_alive`) to see which jobs are still running.
+
+4. Collect or retry: Once a job leaves `squeue`, reads its exit state and node name from `sacct` (`_final_state`):
+    - If `seedN.json` exists, it is treated as the source of truth (even if SLURM reported FAILED).- If `seedN.json` is missing and retries remain (`max_retries=1`), it automatically resubmits the seed with `--exclude=<bad_node>` to avoid retrying on a faulty compute node.
+    - Otherwise, it marks the seed as `failed` and points to `seedN.log`.
 
 ### API 
 
@@ -203,11 +339,12 @@ It is only one API that we refactored into 2 files: one dashboard-facing and the
 
 | Endpoint | Role |
 |----------|------|
-| `GET /adapters`, `GET /adapters/{name}` | Exists |
-| `POST /specs/validate` | Exists |
+| `GET /adapters` | List adapter identifiers available in the project |
+| `GET /adapters/{name}` | Return the manifest describing an adapter |
+| `GET /adapters/{name}/checkpoints` | List of checkpoints an ``evaluate`` run can list: one agent's, or every online one's. |
+| `GET /agents` | List agent identifiers available in the project | 
 | `POST /experiments` | **New:** spec + stopping → validate via **manifest** → `queued` → **202** `{experiment_id}` |
-| `GET /experiments`, `GET /experiments/{id}` | Status, decisions, stability |
-| `GET /experiments/{id}/jobs` | Seed matrix |
+| `GET /experiments`, `GET /experiments/{id}` | Return Status, decisions, results, stability |
 | `POST /experiments/{id}/cancel` | Cancel flag for agent heartbeat |
 
 #### Agent (`Authorization: Bearer <token>`)
@@ -215,27 +352,52 @@ It is only one API that we refactored into 2 files: one dashboard-facing and the
 | Endpoint | Role |
 |----------|------|
 | `POST /agent/experiments/lease` | Whole experiment + spec + stopping + resources, or **204** |
-| `POST /agent/experiments/{id}/heartbeat` | Refresh lease; may return cancel |
-| `POST /agent/experiments/{id}/jobs` | Runner JSON per seed (idempotent by attempt) |
-| `POST /agent/experiments/{id}/decisions` | Stopping decision after each batch |
+| `POST /agent/experiments/{id}/heartbeat` | Refresh lease; may return cancel or **409**|
+| `POST /agent/experiments/{id}/jobs` | Store one train-seed result JSON (idempotent on experiment/seed/attempt) |
 | `POST /agent/experiments/{id}/complete` | Final status + reason |
 
 ### Dashboard 
 
-Runner → Run experiment: POST /experiments. Keep slurm_agent running or the experiment stays queued.
-Results: lists experiments and shows the seed matrix.
+There are 2 tabs (more detailed in actual report): 
+- Runner: can upload a YAML file that would auto-fill the form. The form gives the specs needed to run an experiment. 
+
+- Results: lists experiments, can select one. It shows the seed matrix for a given metric, the seed scores over all metrics and a graph of the Lead vs seed spread. The results can be exported in pdf file. 
+
+#### About analysis 
+
+Spread = Best score - Worst score
+Lead = Our score - Baseline score 
+
+The user is supposed to fill in the baseline scores.
+
+The **baseline** is the reference model.
+So the **seed spread** measures the difference between the best and worst results across your seeds (=*How much does my model's performance fluctuate just because of randomness?*), while the **lead over baseline** is the improvement your model claims compared with a reference model (=*How much better does my model perform than the baseline?*).
+
+Comparing Lead vs spread is asking *Is my improvement large compared with the randomness in my experiments?*
+
+It can tell us different things: 
+- Scenario A: Lead is much larger than spread => Strong improvement signal, is encouraging evidence that the improvement is meaningful
+- Scenario B: Lead is similar to spread => Uncertain, the improvement could potentially be explained by normal training variability.
+- Scenario C: Lead is smaller than spread => claimed improvement is smaller than the variation observed across seeds. It is difficult to confidently distinguish the improvement from randomness.
+
+Note that the spread is not enough to conclude statistically anything, a ratio lead/standard deviation could be a useful descriptive indicator. BUT, we should not interpret a ratio above 1, 2, or 3 as proof of statistical significance. The ratio alone doesn't account for sample size or uncertainty in the estimated improvement.
+
+Instead of measuring the variability of the new model alone, measure the improvement over the baseline for each seed is a better take. So computing the improvement for each seed (New model - baseline), then calculate mean improvement, the std and confidence interval. 
+
+**We should compare at least 5 seeds to have some statistical significance. Best scenario would be 20-30. For that, we need to modify resources and stopping info in the manifests!**
 
 ---
 ---
 ---
 ## Architecture Schema
 
-Explain model-agnostic 
+The whole point of this system is to be **model-agnostic**: it can works with any model (as long as the adapter for it has been fully implemented). Thus making it scalable (as many models as we want) and very usable (a contributor could implement an adapter for its own personal model).
 
-Place	Process	What it does
-Azure (or any host the login node can reach)	FastAPI + Postgres	Queue, lease, heartbeat, store results. Does not train.
-Login node	python -m agent.slurm_agent --backend slurm	Leases work, calls decide(), submits and watches Slurm jobs, posts JSON.
-Compute node	sbatch → singularity exec → python -m runner.run	One train seed, all inference seeds, one seedN.json.
+| Place	| Process | What it does |
+|----------|------| -------------|
+| Azure |	FastAPI + Postgres |	Queue, lease, heartbeat, store results. Does not train. |
+| Login node | python -m agent.slurm_agent --backend slurm |	Leases work, calls decide(), submits and watches Slurm jobs, posts JSON. |
+| Compute node |	sbatch → singularity exec → python -m runner.run |	One train seed, all inference seeds, one seedN.json. |
 
 
 Streamlit (the dashboard). It runs wherever you start streamlit run: your laptop, or a small server. It contains no logic and no secrets that matter. It talks only to the API over HTTPS: upload YAML, list experiments, poll for status, draw charts from GET /experiments/{id} and /jobs. If the dashboard host is down, nothing else is affected.
@@ -260,16 +422,6 @@ What lives where, by data type:
 |Tokens	| Azure app settings and the agent's environment |
 
 
-6. One flow, end to end
-You upload a YAML in Streamlit. It parses it and calls POST /experiments.
-The API validates (spec, then manifest), inserts the specs row (or reuses the hash) and an experiments row with the manifest's rule and resources, status queued.
-The agent's next lease call (every ~30 s) claims it with a locking query and gets the spec, rule, resources and any finished seeds. Status becomes running.
-The agent calls decide(), posts the decision, writes spec.yaml, submits one sbatch per seed and polls.
-Each node runs the runner, which writes seedN.json and exits.
-The agent reads each file as it appears and posts it. The API inserts an experiment_jobs row.
-When the batch is finished the agent runs decide() again: another batch, or stop.
-The agent posts complete, the API sets the final status, completed_at and stop_info.
-Streamlit, polling GET /experiments/{id}, shows the seed matrix and stability, and you can read the decisions that explain why it stopped.
 
 7. Things worth saying in your justification
 Immutability and snapshots make results auditable: spec by hash, the rule at the time, every attempt.
@@ -294,6 +446,18 @@ queued ──lease──► running ──complete──► completed | failed
    ▲                 │  └─cancel flag──► cancelled
    └─lease expires───┘   (no heartbeat)
 
+
+
+6. One flow, end to end
+You upload a YAML in Streamlit. It parses it and calls POST /experiments.
+The API validates (spec, then manifest), inserts the specs row (or reuses the hash) and an experiments row with the manifest's rule and resources, status queued.
+The agent's next lease call (every ~30 s) claims it with a locking query and gets the spec, rule, resources and any finished seeds. Status becomes running.
+The agent calls decide(), posts the decision, writes spec.yaml, submits one sbatch per seed and polls.
+Each node runs the runner, which writes seedN.json and exits.
+The agent reads each file as it appears and posts it. The API inserts an experiment_jobs row.
+When the batch is finished the agent runs decide() again: another batch, or stop.
+The agent posts complete, the API sets the final status, completed_at and stop_info.
+Streamlit, polling GET /experiments/{id}, shows the seed matrix and stability, and you can read the decisions that explain why it stopped.
 
 ## AI-Lab & Singularity 
 ### Singularity
@@ -328,7 +492,7 @@ AI-LAB offers two methods for running jobs:
 - sbatch - Batch jobs for longer computations
 
 ---
-So, the agent receives a training or evaluation job from SeedGuard API, it looks up the corresponding image path  (pulled beforehand). Then the agent generates and submits a SLURM batch Script to the compute queue. SLURM allocates a compte node with GPU, the job starts the container so the code runs inside container's environment while saving checkpoints back in a Ceph storage mounted on the cluster. 
+**Workflow inside the cluster**: the agent receives a training or evaluation job from SeedGuard API, it looks up the corresponding image path  (pulled beforehand). Then the agent generates and submits a SLURM batch Script to the compute queue. SLURM allocates a compte node with GPU, the job starts the container so the code runs inside container's environment while saving checkpoints back in a Ceph storage mounted on the cluster. 
 ---
 
 Ceph is a free, open-source software-defined storage platform that combines object, block, and file storage into a single distributed cluster on standard hardware
@@ -378,3 +542,26 @@ The seed matrix refers to the following example :
 SIF supports security and integrity through the ability to cryptographically sign a container, creating a signature block within the SIF file which can guarantee immutability and provide accountability as to who signed it
 
 prevent users from escalating privileges once they are inside of a container
+
+
+## Not implemented 
+### The 2nd study case of SeedGuard : Model-selection stability
+
+Several configs + question is **whether the config that looks best is actually the best** since "seed variation can change which parameter configuration looks best".
+
+In this scenario, the scheduler could have followed this kind of logic: 
+
+Suppose that we have 6 configs and 5 seeds, it's **30 trainings** that can take hours/days each.
+
+So, allocates more "effort" to the configs the most promising.
+Processus could look like (e.g 6 configs, 5 seeds) :
+- Train every config with only 2 seeds (=**12 trainings**)
+- look at the results, stop the 3 worst configs
+- add one more seed to the 3 remaining, (=**12+3=15 trainings in total**) evaluate and stop the worst one
+- add the 2 last seeds for both of the configs still active (**=15+4=19 trainings in total**)
+- Finally compare the resuts of the 2 configs across the 5 seeds and we get the best one
+
+And that **in 19 trainings instead of 30.**
+
+### early stopping but already mentioned
+
