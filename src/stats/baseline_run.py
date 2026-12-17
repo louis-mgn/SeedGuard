@@ -42,9 +42,7 @@ def align_baseline_scores(
 
         row: dict[str, float] = {}
         missing_seeds: list[str] = []
-        for seed_id in sorted(
-            current_scores, key=lambda value: (len(value), value)
-        ):
+        for seed_id in sorted(current_scores, key=lambda value: (len(value), value)):
             if seed_id in baseline_scores:
                 row[seed_id] = float(baseline_scores[seed_id])
             else:
@@ -58,9 +56,7 @@ def align_baseline_scores(
             )
 
     if missing_metrics:
-        notes.append(
-            "baseline has no scores for: " + ", ".join(missing_metrics)
-        )
+        notes.append("baseline has no scores for: " + ", ".join(missing_metrics))
     return cells, notes
 
 

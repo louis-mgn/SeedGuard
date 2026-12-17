@@ -283,8 +283,7 @@ else:
 baseline_candidates = [
     row
     for row in experiment_rows
-    if row.get("status") == "completed"
-    and row.get("experiment_id") != experiment_id
+    if row.get("status") == "completed" and row.get("experiment_id") != experiment_id
 ]
 picker_labels = ["None (type by hand)"] + [
     baseline_option_label(row) for row in baseline_candidates

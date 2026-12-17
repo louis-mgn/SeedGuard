@@ -112,11 +112,7 @@ def comparison_table(result, metrics, leads, baselines):
         paired = row.get("paired") or {}
         low = paired.get("ci_low")
         high = paired.get("ci_high")
-        interval = (
-            ""
-            if low is None or high is None
-            else f"[{_fmt(low)}, {_fmt(high)}]"
-        )
+        interval = "" if low is None or high is None else f"[{_fmt(low)}, {_fmt(high)}]"
         rows.append(
             {
                 "METRIC": row.get("metric"),
@@ -307,7 +303,9 @@ def mean_of_d_chart(result, metrics, baselines) -> Figure | None:
         pad=8,
     )
     # Axes can use most of the width; annotations live inside the widened xlim.
-    return _finish_chart(figure, axes, legend_ncols=1, right=0.96, top=0.93, bottom=0.14)
+    return _finish_chart(
+        figure, axes, legend_ncols=1, right=0.96, top=0.93, bottom=0.14
+    )
 
 
 # Captions re-exported so the Results page can show the formulas once.

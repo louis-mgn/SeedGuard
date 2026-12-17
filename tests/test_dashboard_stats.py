@@ -39,9 +39,7 @@ class ComparisonForChartsTests(unittest.TestCase):
 
     def test_typed_lead_drives_r_without_baselines(self):
         scores = self.result.scores("Recall@50")
-        comparison = metric_comparison(
-            "Recall@50", "R@50", scores, 0.014, None
-        )
+        comparison = metric_comparison("Recall@50", "R@50", scores, 0.014, None)
         self.assertEqual(comparison["lead_source"], "typed_lead")
         self.assertIsNone(comparison["paired"])
         self.assertAlmostEqual(comparison["r"], 0.014 / comparison["std"])
@@ -62,9 +60,7 @@ class ComparisonForChartsTests(unittest.TestCase):
 
     def test_typed_lead_is_not_copied_onto_seeds(self):
         scores = self.result.scores("Recall@50")
-        comparison = metric_comparison(
-            "Recall@50", "R@50", scores, 0.014, None
-        )
+        comparison = metric_comparison("Recall@50", "R@50", scores, 0.014, None)
         self.assertIsNone(comparison["paired"])
 
 

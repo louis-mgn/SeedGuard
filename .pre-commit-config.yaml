@@ -23,6 +23,9 @@ repos:
         name: "🔍 lint · Check YAML"
       - id: end-of-file-fixer
         name: "🔍 lint · End of file fixer"
+        # Manifests are Ed25519-signed and OpenTimestamps-stamped as exact bytes
+        # (no trailing newline). Changing them would invalidate .sig / .ots proofs.
+        exclude: ^ledger-checkpoints/
       - id: trailing-whitespace
         name: "🔍 lint · Trailing whitespace"
       - id: debug-statements

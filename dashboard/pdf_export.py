@@ -87,9 +87,7 @@ def pdf_table(frame: pd.DataFrame) -> Table:
             display[column] = display[column].fillna("").astype(str)
     columns = [_shorten_header(name) for name in display.columns]
     header = [_cell_paragraph(name, header=True) for name in columns]
-    body = [
-        [_cell_paragraph(cell) for cell in row] for row in display.values.tolist()
-    ]
+    body = [[_cell_paragraph(cell) for cell in row] for row in display.values.tolist()]
     ncols = max(len(columns), 1)
     # Prefer a little more room for the first (metric) column.
     if ncols == 1:
@@ -268,9 +266,7 @@ def build_pdf(
         )
     else:
         story.append(
-            _figure_image(
-                mean_d_figure, max_width=_CONTENT_WIDTH, max_height=16 * cm
-            )
+            _figure_image(mean_d_figure, max_width=_CONTENT_WIDTH, max_height=16 * cm)
         )
 
     if comparison_table is not None and not comparison_table.empty:
