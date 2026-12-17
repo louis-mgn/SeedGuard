@@ -87,6 +87,8 @@ class GraphTests(unittest.TestCase):
         self.assertTrue(any(label.startswith("R =") for label in ratio_labels))
 
     def test_mean_of_d_chart_draws_zero_line_and_interval(self):
+        from matplotlib.backends.backend_agg import FigureCanvasAgg
+
         from dashboard.graphs import mean_of_d_chart
 
         result = ExperimentResult(
@@ -102,6 +104,17 @@ class GraphTests(unittest.TestCase):
         axes = figure.axes[0]
         self.assertTrue(any(line.get_xdata()[0] == 0 for line in axes.get_lines()))
         self.assertIn("Mean of d", axes.get_title(loc="left"))
+        legend = axes.get_legend()
+        self.assertIsNotNone(legend)
+        # Draw once so window extents exist, then assert title and legend
+        # do not overlap (the bug Saad screenshotted).
+        canvas = FigureCanvasAgg(figure)
+        canvas.draw()
+        renderer = canvas.get_renderer()
+        title_box = axes.title.get_window_extent(renderer)
+        legend_box = legend.get_window_extent(renderer)
+        self.assertFalse(title_box.overlaps(legend_box))
+        self.assertGreaterEqual(figure.subplotpars.left, 0.18)
         self.assertIsNone(mean_of_d_chart(result, ["auc"], None))
 
     def test_mean_of_d_chart_needs_at_least_two_seeds(self):

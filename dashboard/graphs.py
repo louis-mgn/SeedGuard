@@ -21,6 +21,30 @@ SPREAD_COLOR = "#e89c3f"
 ZERO_COLOR = "#a3a8b4"
 
 
+def _finish_chart(figure: Figure, axes, *, legend_ncols: int = 1) -> Figure:
+    """Keep the title, legend, and y-tick labels from overlapping or clipping.
+
+    Legend sits under the axes. Extra left/bottom/top margins leave room for
+    long metric names, the title, and the legend (Streamlit and PDF alike).
+    """
+    legend = axes.legend(
+        loc="upper left",
+        bbox_to_anchor=(0.0, -0.14),
+        ncol=legend_ncols,
+        frameon=False,
+        labelcolor=TEXT,
+        fontsize=9,
+        borderaxespad=0.0,
+    )
+    if legend is not None:
+        legend.set_in_layout(True)
+    figure.tight_layout()
+    # tight_layout still crowds the left ticks and the top title; pad explicitly.
+    # top < 0.86 leaves room for the left-aligned title; bottom leaves the legend.
+    figure.subplots_adjust(left=0.24, right=0.98, top=0.82, bottom=0.28)
+    return figure
+
+
 def mean_and_spread(scores):
     """Mean and best-minus-worst of one metric's per-seed scores (None if there are none)."""
     values = list(scores.values())
@@ -134,21 +158,15 @@ def lead_vs_spread_chart(result, metrics, leads, baselines=None):
         axes.bar_label(bars, labels=labels, padding=4, color=TEXT, fontsize=9)
     every_value = [value for values, _, _ in bar_sets for value in values]
 
-    axes.set_yticks(positions, metrics, color=TEXT)
+    tick_labels = [short_metric_label(metric) for metric in metrics]
+    axes.set_yticks(positions, tick_labels, color=TEXT)
     axes.invert_yaxis()  # first metric on top
     axes.set_xticks([])
     # Room for the value labels; negative leads keep their bar
     axes.set_xlim(min(0, *every_value) * 1.22, (max(0, *every_value) or 1.0) * 1.22)
     for spine in axes.spines.values():
         spine.set_visible(False)
-    axes.legend(
-        loc="lower left",
-        bbox_to_anchor=(0, 1.0),
-        ncol=len(bar_sets),
-        frameon=False,
-        labelcolor=TEXT,
-    )
-    axes.set_title(title, color=TEXT, loc="left", pad=34)
+    axes.set_title(title, color=TEXT, loc="left", pad=12)
 
     # Annotate precomputed R on the right when we have leads or baselines.
     if leads or baselines:
@@ -177,8 +195,7 @@ def lead_vs_spread_chart(result, metrics, leads, baselines=None):
                 clip_on=False,
             )
 
-    figure.tight_layout()
-    return figure
+    return _finish_chart(figure, axes, legend_ncols=len(bar_sets))
 
 
 def mean_of_d_chart(result, metrics, baselines) -> Figure | None:
@@ -215,7 +232,7 @@ def mean_of_d_chart(result, metrics, baselines) -> Figure | None:
     err_high = [high - mean for mean, high in zip(means, highs)]
 
     figure = Figure(
-        figsize=(9.5, max(3.6, 0.9 * len(rows) + 1.6)), facecolor=BACKGROUND
+        figsize=(9.5, max(4.2, 0.95 * len(rows) + 2.2)), facecolor=BACKGROUND
     )
     axes = figure.subplots()
     axes.set_facecolor(BACKGROUND)
@@ -246,34 +263,20 @@ def mean_of_d_chart(result, metrics, baselines) -> Figure | None:
     axes.set_yticks(positions, labels, color=TEXT)
     axes.invert_yaxis()
     axes.set_xlabel("d = new − baseline", color=TEXT)
-    axes.tick_params(colors=TEXT)
+    axes.tick_params(colors=TEXT, labelsize=10)
     for spine in axes.spines.values():
         spine.set_visible(False)
     left = min(0.0, *lows)
     right = max(0.0, *highs)
     pad = max((right - left) * 0.18, 1e-4)
     axes.set_xlim(left - pad, right + pad * 2.2)
-    axes.legend(
-        loc="lower left",
-        bbox_to_anchor=(0, 1.0),
-        frameon=False,
-        labelcolor=TEXT,
-    )
-    axes.set_title(
-        "Mean of d with 95% confidence interval",
-        color=TEXT,
-        loc="left",
-        pad=34,
-    )
-    figure.tight_layout()
-    # tight_layout can clear a left-aligned title; set it again afterward.
     axes.set_title(
         "Mean of d with 95% confidence interval",
         color=TEXT,
         loc="left",
         pad=12,
     )
-    return figure
+    return _finish_chart(figure, axes, legend_ncols=1)
 
 
 # Captions re-exported so the Results page can show the formulas once.
