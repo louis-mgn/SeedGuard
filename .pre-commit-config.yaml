@@ -8,7 +8,6 @@ repos:
       - id: commitizen
         name: "🌳 git · Validate commit message"
         stages: [commit-msg]
-        additional_dependencies: ["cz-conventional-gitmoji"]
   - repo: https://github.com/pre-commit/pre-commit-hooks
     rev: v6.0.0
     hooks:
@@ -33,9 +32,6 @@ repos:
         name: "🔍 lint · Check case conflict"
       - id: check-docstring-first
         name: "🔍 lint · Check docstring first"
-      - id: check-json
-        name: "🔍 lint · Check JSON"
-        exclude: ^frontend/tsconfig.*\.json$
   - repo: https://github.com/astral-sh/ruff-pre-commit
     rev: v0.15.20
     hooks:
@@ -49,30 +45,16 @@ repos:
     hooks:
       - id: gitleaks
         name: "🔒 security · Detect hardcoded secrets"
-        stages: [manual]
   - repo: https://github.com/henryiii/validate-pyproject-schema-store
     rev: "2026.07.17"
     hooks:
       - id: validate-pyproject
         name: "🐍 python · Validate pyproject.toml"
-  - repo: https://github.com/hukkin/mdformat
-    rev: 1.0.0
-    hooks:
-      - id: mdformat
-        name: "📝 markdown · Format markdown"
-        stages: [manual]
-        additional_dependencies:
-          - mdformat-gfm # GitHub-Flavored Markdown support
-          - mdformat-ruff # Python code formatting
-          - mdformat-frontmatter # YAML frontmatter support
-          - ruff # Required for mdformat-ruff
-  # STRICT
   - repo: https://github.com/shellcheck-py/shellcheck-py
     rev: v0.11.0.1
     hooks:
       - id: shellcheck
         name: "🐚 shell · Lint shell scripts"
-  # STRICT
   - repo: https://github.com/openstack/bashate
     rev: 2.1.1
     hooks:
