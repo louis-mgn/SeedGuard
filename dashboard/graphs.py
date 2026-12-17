@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from math import floor, log10
 from typing import Any
 
 import numpy as np
@@ -21,15 +22,32 @@ SPREAD_COLOR = "#e89c3f"
 ZERO_COLOR = "#a3a8b4"
 
 
-def _finish_chart(figure: Figure, axes, *, legend_ncols: int = 1) -> Figure:
-    """Keep the title, legend, and y-tick labels from overlapping or clipping.
+def _fmt(value: float | None) -> str:
+    """Four significant digits in plain decimal form (no scientific notation)."""
+    if value is None:
+        return "—"
+    number = float(value)
+    if number == 0:
+        return "0"
+    decimals = max(0, 3 - floor(log10(abs(number))))
+    text = f"{number:.{decimals}f}".rstrip("0").rstrip(".")
+    return text or "0"
 
-    Legend sits under the axes. Extra left/bottom/top margins leave room for
-    long metric names, the title, and the legend (Streamlit and PDF alike).
-    """
+
+def _finish_chart(
+    figure: Figure,
+    axes,
+    *,
+    legend_ncols: int = 1,
+    left: float = 0.16,
+    right: float = 0.78,
+    top: float = 0.93,
+    bottom: float = 0.14,
+) -> Figure:
+    """Legend under the axes; margins leave room for ticks, title, and side labels."""
     legend = axes.legend(
         loc="upper left",
-        bbox_to_anchor=(0.0, -0.14),
+        bbox_to_anchor=(0.0, -0.08),
         ncol=legend_ncols,
         frameon=False,
         labelcolor=TEXT,
@@ -39,9 +57,7 @@ def _finish_chart(figure: Figure, axes, *, legend_ncols: int = 1) -> Figure:
     if legend is not None:
         legend.set_in_layout(True)
     figure.tight_layout()
-    # tight_layout still crowds the left ticks and the top title; pad explicitly.
-    # top < 0.86 leaves room for the left-aligned title; bottom leaves the legend.
-    figure.subplots_adjust(left=0.24, right=0.98, top=0.82, bottom=0.28)
+    figure.subplots_adjust(left=left, right=right, top=top, bottom=bottom)
     return figure
 
 
@@ -96,7 +112,11 @@ def comparison_table(result, metrics, leads, baselines):
         paired = row.get("paired") or {}
         low = paired.get("ci_low")
         high = paired.get("ci_high")
-        interval = "" if low is None or high is None else f"[{low:.4g}, {high:.4g}]"
+        interval = (
+            ""
+            if low is None or high is None
+            else f"[{_fmt(low)}, {_fmt(high)}]"
+        )
         rows.append(
             {
                 "METRIC": row.get("metric"),
@@ -144,7 +164,7 @@ def lead_vs_spread_chart(result, metrics, leads, baselines=None):
     height = 0.8 / len(bar_sets)
 
     figure = Figure(
-        figsize=(9.5, max(3.6, 0.9 * len(metrics) + 1.6)), facecolor=BACKGROUND
+        figsize=(9.5, max(3.4, 0.72 * len(metrics) + 1.5)), facecolor=BACKGROUND
     )
     axes = figure.subplots()
     axes.set_facecolor(BACKGROUND)
@@ -152,7 +172,7 @@ def lead_vs_spread_chart(result, metrics, leads, baselines=None):
         offset = (index - (len(bar_sets) - 1) / 2) * height
         bars = axes.barh(positions + offset, values, height, color=color, label=name)
         labels = [
-            "" if values is lead_values and metric not in leads else f"{value:.4g}"
+            "" if values is lead_values and metric not in leads else _fmt(value)
             for metric, value in zip(metrics, values)
         ]
         axes.bar_label(bars, labels=labels, padding=4, color=TEXT, fontsize=9)
@@ -162,17 +182,18 @@ def lead_vs_spread_chart(result, metrics, leads, baselines=None):
     axes.set_yticks(positions, tick_labels, color=TEXT)
     axes.invert_yaxis()  # first metric on top
     axes.set_xticks([])
-    # Room for the value labels; negative leads keep their bar
-    axes.set_xlim(min(0, *every_value) * 1.22, (max(0, *every_value) or 1.0) * 1.22)
+    xmin = min(0, *every_value)
+    xmax = max(0, *every_value) or 1.0
+    span = max(xmax - xmin, 1e-6)
+    # Leave data-space on the right for bar labels (and R when present).
+    right_pad = 0.55 * span if (leads or baselines) else 0.35 * span
+    axes.set_xlim(xmin - 0.08 * span, xmax + right_pad)
     for spine in axes.spines.values():
         spine.set_visible(False)
-    axes.set_title(title, color=TEXT, loc="left", pad=12)
+    axes.set_title(title, color=TEXT, loc="left", pad=8)
 
     # Annotate precomputed R on the right when we have leads or baselines.
     if leads or baselines:
-        xmin, xmax = axes.get_xlim()
-        span = xmax - xmin or 1.0
-        axes.set_xlim(xmin, xmax + span * 0.28)
         for index, metric in enumerate(metrics):
             typed = leads.get(metric) if leads else None
             row = metric_comparison(
@@ -183,9 +204,9 @@ def lead_vs_spread_chart(result, metrics, leads, baselines=None):
                 (baselines or {}).get(metric),
             )
             ratio = row.get("r")
-            text = "R = —" if ratio is None else f"R = {ratio:.3g}"
+            text = "R = —" if ratio is None else f"R = {_fmt(ratio)}"
             axes.text(
-                xmax + span * 0.02,
+                xmax + 0.28 * span,
                 index,
                 text,
                 va="center",
@@ -195,7 +216,12 @@ def lead_vs_spread_chart(result, metrics, leads, baselines=None):
                 clip_on=False,
             )
 
-    return _finish_chart(figure, axes, legend_ncols=len(bar_sets))
+    return _finish_chart(
+        figure,
+        axes,
+        legend_ncols=min(len(bar_sets), 3),
+        right=0.84 if not (leads or baselines) else 0.80,
+    )
 
 
 def mean_of_d_chart(result, metrics, baselines) -> Figure | None:
@@ -232,7 +258,7 @@ def mean_of_d_chart(result, metrics, baselines) -> Figure | None:
     err_high = [high - mean for mean, high in zip(means, highs)]
 
     figure = Figure(
-        figsize=(9.5, max(4.2, 0.95 * len(rows) + 2.2)), facecolor=BACKGROUND
+        figsize=(9.5, max(3.4, 0.65 * len(rows) + 1.5)), facecolor=BACKGROUND
     )
     axes = figure.subplots()
     axes.set_facecolor(BACKGROUND)
@@ -250,15 +276,23 @@ def mean_of_d_chart(result, metrics, baselines) -> Figure | None:
         label="Mean of d ± 95% CI",
         zorder=2,
     )
+
+    data_left = min(0.0, *lows)
+    data_right = max(0.0, *highs)
+    span = max(data_right - data_left, 1e-6)
+    # Plenty of data-space on the right so "mean [low, high]" fits inside the axes.
+    axes.set_xlim(data_left - 0.12 * span, data_right + 2.4 * span)
+
     for index, (mean, low, high) in enumerate(zip(means, lows, highs)):
         axes.text(
-            high if high >= mean else mean,
+            high + 0.06 * span,
             index,
-            f"  {mean:.4g}  [{low:.4g}, {high:.4g}]",
+            f"{_fmt(mean)} [{_fmt(low)}, {_fmt(high)}]",
             va="center",
             ha="left",
             fontsize=9,
             color=TEXT,
+            clip_on=True,
         )
     axes.set_yticks(positions, labels, color=TEXT)
     axes.invert_yaxis()
@@ -266,17 +300,14 @@ def mean_of_d_chart(result, metrics, baselines) -> Figure | None:
     axes.tick_params(colors=TEXT, labelsize=10)
     for spine in axes.spines.values():
         spine.set_visible(False)
-    left = min(0.0, *lows)
-    right = max(0.0, *highs)
-    pad = max((right - left) * 0.18, 1e-4)
-    axes.set_xlim(left - pad, right + pad * 2.2)
     axes.set_title(
         "Mean of d with 95% confidence interval",
         color=TEXT,
         loc="left",
-        pad=12,
+        pad=8,
     )
-    return _finish_chart(figure, axes, legend_ncols=1)
+    # Axes can use most of the width; annotations live inside the widened xlim.
+    return _finish_chart(figure, axes, legend_ncols=1, right=0.96, top=0.93, bottom=0.14)
 
 
 # Captions re-exported so the Results page can show the formulas once.

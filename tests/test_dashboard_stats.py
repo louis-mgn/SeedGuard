@@ -89,7 +89,7 @@ class GraphTests(unittest.TestCase):
     def test_mean_of_d_chart_draws_zero_line_and_interval(self):
         from matplotlib.backends.backend_agg import FigureCanvasAgg
 
-        from dashboard.graphs import mean_of_d_chart
+        from dashboard.graphs import _fmt, mean_of_d_chart
 
         result = ExperimentResult(
             "exp-1",
@@ -106,15 +106,23 @@ class GraphTests(unittest.TestCase):
         self.assertIn("Mean of d", axes.get_title(loc="left"))
         legend = axes.get_legend()
         self.assertIsNotNone(legend)
-        # Draw once so window extents exist, then assert title and legend
-        # do not overlap (the bug Saad screenshotted).
+        # Annotations keep a closing bracket and stay inside the axes (not clipped).
+        labels = [text.get_text() for text in axes.texts]
+        self.assertTrue(any(label.endswith("]") for label in labels))
+        self.assertTrue(all("e-" not in label.lower() for label in labels))
         canvas = FigureCanvasAgg(figure)
         canvas.draw()
         renderer = canvas.get_renderer()
         title_box = axes.title.get_window_extent(renderer)
         legend_box = legend.get_window_extent(renderer)
         self.assertFalse(title_box.overlaps(legend_box))
-        self.assertGreaterEqual(figure.subplotpars.left, 0.18)
+        axes_box = axes.get_window_extent(renderer)
+        for text in axes.texts:
+            if not text.get_text().endswith("]"):
+                continue
+            box = text.get_window_extent(renderer)
+            self.assertLessEqual(box.x1, axes_box.x1 + 1.0)
+        self.assertEqual(_fmt(-3.649e-05), "-0.00003649")
         self.assertIsNone(mean_of_d_chart(result, ["auc"], None))
 
     def test_mean_of_d_chart_needs_at_least_two_seeds(self):
