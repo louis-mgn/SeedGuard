@@ -76,6 +76,64 @@ class ShapeTests(unittest.TestCase):
             single.stability()["mse"], {"mean": 0.5, "std": None, "stable": None}
         )
 
+    def test_infer_seeds_are_discovered(self):
+        self.assertEqual(self.result.infer_seeds, ["1", "2"])
+
+    def test_chosen_infer_seeds_replace_the_mean_over_all_of_them(self):
+        self.assertEqual(
+            self.result.scores("mse", infer_seeds=["1"]), {"1": 0.10, "2": 0.30}
+        )
+        self.assertAlmostEqual(
+            self.result.stability(["2"])["mse"]["std"], stdev([0.20, 0.40])
+        )
+
+    def test_infer_stability_is_per_checkpoint(self):
+        stability = self.result.infer_stability("mse")
+        self.assertEqual(sorted(stability), ["1", "2"])
+        self.assertAlmostEqual(stability["1"]["std"], stdev([0.10, 0.20]))
+        self.assertAlmostEqual(stability["1"]["spread"], 0.10)
+
+    def test_infer_stability_with_one_infer_seed_has_no_std(self):
+        single = ExperimentResult("x", [job(1, **{"1": {"mse": 0.5}})])
+        self.assertEqual(
+            single.infer_stability("mse")["1"],
+            {"mean": 0.5, "std": None, "stable": None},
+        )
+
+    def test_same_checkpoint_hash_is_reported_as_a_duplicate(self):
+        result = ExperimentResult(
+            "x",
+            [
+                {
+                    **job(1, **{"1": {"mse": 0.1}}),
+                    "checkpoint": "a",
+                    "checkpoint_hash": "h1",
+                },
+                {
+                    **job(2, **{"1": {"mse": 0.1}}),
+                    "checkpoint": "b",
+                    "checkpoint_hash": "h1",
+                },
+                {
+                    **job(3, **{"1": {"mse": 0.2}}),
+                    "checkpoint": "c",
+                    "checkpoint_hash": "h2",
+                },
+            ],
+        )
+        self.assertEqual(result.duplicate_checkpoints(), [["a", "b"]])
+        self.assertEqual(self.result.duplicate_checkpoints(), [])
+
+    def test_a_null_score_is_skipped_not_averaged(self):
+        result = ExperimentResult(
+            "x",
+            [
+                job(1, **{"1": {"mse": 0.1}, "2": {"mse": None}}),
+                job(2, **{"1": {"mse": None}, "2": {"mse": None}}),
+            ],
+        )
+        self.assertEqual(result.scores("mse"), {"1": 0.1})
+
     def test_round_trips_through_the_envelope(self):
         payload = self.result.as_dict()
         self.assertEqual(
