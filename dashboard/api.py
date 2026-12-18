@@ -46,7 +46,7 @@ def cancel_experiment(experiment_id: str) -> dict:
 def send_request(method: str, path: str, body: dict | None = None) -> dict:
     try:
         response = requests.request(method, API_URL + path, json=body, timeout=60)
-    except requests.ConnectionError:
+    except requests.ConnectionError, requests.Timeout:
         raise RuntimeError("The API call failed")
 
     if not response.ok:

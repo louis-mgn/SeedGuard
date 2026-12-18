@@ -134,6 +134,45 @@ class ShapeTests(unittest.TestCase):
         )
         self.assertEqual(result.scores("mse"), {"1": 0.1})
 
+    def test_independent_scores_count_a_repeated_checkpoint_once(self):
+        a = job(1, **{"0": {"mse": 0.1}})
+        b = job(2, **{"0": {"mse": 0.1}})
+        c = job(3, **{"0": {"mse": 0.3}})
+        a["checkpoint_hash"] = b["checkpoint_hash"] = "same"
+        c["checkpoint_hash"] = "other"
+        result = ExperimentResult("x", [a, b, c])
+        self.assertEqual(len(result.scores("mse")), 3)
+        self.assertEqual(len(result.independent_scores("mse")), 2)
+
+    def test_a_repeated_checkpoint_without_a_score_does_not_hide_its_twin(self):
+        a = job(1, **{"0": {"mse": None}})
+        b = job(2, **{"0": {"mse": 0.4}})
+        a["checkpoint_hash"] = b["checkpoint_hash"] = "same"
+        result = ExperimentResult("x", [a, b])
+        self.assertEqual(result.independent_scores("mse"), {"2": 0.4})
+
+    def test_progress_label_is_a_ceiling_while_running_and_notes_early_stops(self):
+        def make(status, done, failed=0, total=5):
+            jobs = [job(i, **{"0": {"mse": 0.1}}) for i in range(done)]
+            jobs += [{"train_seed": 90 + i, "status": "failed"} for i in range(failed)]
+            return ExperimentResult("x", jobs, total, status)
+
+        self.assertEqual(make("running", 0).progress_label(), "0 done, up to 5 left")
+        self.assertEqual(make("running", 2).progress_label(), "2 done, up to 3 left")
+        self.assertEqual(
+            make("running", 2, failed=1).progress_label(), "2 done, up to 2 left"
+        )
+        self.assertEqual(make("running", 5).progress_label(), "5 of 5 jobs done")
+        self.assertEqual(
+            make("completed", 3).progress_label(), "3 jobs done, stopped early"
+        )
+        self.assertEqual(make("completed", 5).progress_label(), "5 of 5 jobs done")
+        # Missing jobs that failed are not an early stop
+        self.assertEqual(
+            make("completed", 3, failed=2).progress_label(), "3 of 5 jobs done"
+        )
+        self.assertEqual(make("cancelled", 2).progress_label(), "2 of 5 jobs done")
+
     def test_round_trips_through_the_envelope(self):
         payload = self.result.as_dict()
         self.assertEqual(

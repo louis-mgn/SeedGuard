@@ -77,6 +77,17 @@ class ExperimentResult:
             "failed": len(self.failed),
         }
 
+    def progress_label(self) -> str:
+        "Badge text: jobs done and, while the run is going, how many are left."
+
+        done, total = len(self.done), self.expected
+        left = total - done - len(self.failed)
+        if self.status in ("queued", "running") and left > 0:
+            return f"{done} done, up to {left} left"
+        if self.status == "completed" and done + len(self.failed) < total:
+            return f"{done} jobs done, stopped early"
+        return f"{done} of {total} jobs done"
+
     @property
     def metrics(self) -> list[str]:
         return sorted(
@@ -133,6 +144,23 @@ class ExperimentResult:
                 rows[job_id(j)] = round(
                     mean(values), 12
                 )  # drop float noise like 0.15000000000000002
+        return rows
+
+    def independent_scores(
+        self, metric: str, infer_seeds: list[str] | None = None
+    ) -> dict[str, float]:
+        """scores(), but a checkpoint that appears more than once (same hash) counts once."""
+        seen: set[str] = set()
+        rows = {}
+        for j in self.done:
+            checkpoint = j.get("checkpoint_hash")
+            if checkpoint in seen:
+                continue
+            values = self._values(j, metric, infer_seeds)
+            if values:
+                if checkpoint:
+                    seen.add(checkpoint)  # only a checkpoint that scored counts as seen
+                rows[job_id(j)] = round(mean(values), 12)
         return rows
 
     def stability(

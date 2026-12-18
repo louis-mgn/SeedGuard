@@ -43,34 +43,57 @@ def fill_from_yaml(text: str) -> None:
         st.session_state["hp_" + name] = str(value)
 
 
-def agent_picker(adapter: str, mode: str) -> str | None:
+def agent_picker(adapter: str, mode: str) -> tuple[str | None, bool]:
+    """The chosen agent (None = any) and whether it is online right now."""
     try:
         agents = api.list_agents()
     except RuntimeError as error:
         st.error(str(error))
         st.stop()
 
-    usable = [
-        a["agent_id"]
+    capable = [
+        a
         for a in agents
-        if a["online"]
-        and adapter in (a["adapters"] or [adapter])
+        if adapter in (a["adapters"] or [adapter])
         and (mode != "evaluate" or (a.get("checkpoints") or {}).get(adapter))
     ]
+    usable = [a["agent_id"] for a in capable if a["online"]]
     if not usable:
         st.warning("No agent is online, so nothing can run yet.")
 
-    options = usable if mode == "evaluate" else [ANY_AGENT] + usable
-    if st.session_state.get("agent_id") not in options:
+    options = list(usable) if mode == "evaluate" else [ANY_AGENT] + usable
+
+    # An agent that is busy with a job stops reporting for a while. In evaluate mode keep it
+    # selected (marked offline) instead of silently switching to another agent and losing its
+    # checkpoints. A train run does not need that agent, so it is never pinned to an offline one.
+    chosen = st.session_state.get("agent_id")
+    if (
+        mode == "evaluate"
+        and chosen not in options
+        and chosen in [a["agent_id"] for a in capable]
+    ):
+        options.append(chosen)
+    elif chosen not in options:
         st.session_state.pop("agent_id", None)
 
     choice = st.selectbox(
         "Agent",
         options,
         key="agent_id",
+        format_func=lambda a: a if a in usable or a == ANY_AGENT else f"{a} (offline)",
         help="Checkpoints live on one machine, so an evaluation needs its agent.",
     )
-    return None if choice == ANY_AGENT else choice
+    return (
+        None if choice == ANY_AGENT else choice
+    ), choice in usable or choice == ANY_AGENT
+
+
+# Checkpoints an agent reported. While it is offline the API cannot tell, so keep its last list.
+def checkpoint_choices(adapter: str, agent_id: str | None, online: bool) -> list[str]:
+    remembered = st.session_state.setdefault("known_checkpoints", {})
+    if online:
+        remembered[(adapter, agent_id)] = api.list_checkpoints(adapter, agent_id)
+    return remembered.get((adapter, agent_id), [])
 
 
 # Builds the form, returns what is in the fields
@@ -94,7 +117,9 @@ def config_form() -> dict:
 
         values["mode"] = mode_col.selectbox("Mode", ["train", "evaluate"], key="mode")
 
-        values["agent_id"] = agent_picker(values["adapter"], values["mode"])
+        values["agent_id"], agent_online = agent_picker(
+            values["adapter"], values["mode"]
+        )
 
         values["dataset"] = st.selectbox(
             "Dataset", list(manifest["dataset"]), key="dataset"
@@ -107,7 +132,7 @@ def config_form() -> dict:
         if values["mode"] == "evaluate":
             values["checkpoints"] = st.multiselect(
                 "Checkpoints",
-                api.list_checkpoints(values["adapter"], values["agent_id"]),
+                checkpoint_choices(values["adapter"], values["agent_id"], agent_online),
                 key="checkpoints",
             )
 
