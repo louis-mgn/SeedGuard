@@ -25,6 +25,7 @@ from pathlib import Path
 import yaml
 
 from src.adapters.base import Adapter
+from src.provenance import capture_fingerprint
 from src.spec.schema import Spec
 
 
@@ -47,6 +48,7 @@ def run_job(adapter: Adapter, spec: Spec, unit: int | str) -> dict:
         "split_seed": split_seed,
         "mode": spec.mode,
         "status": "completed",
+        "fingerprint": capture_fingerprint(adapter, spec.adapter, spec.backbone),
     }
     try:
         trained = (
@@ -66,7 +68,6 @@ def run_job(adapter: Adapter, spec: Spec, unit: int | str) -> dict:
             determinism=None
             if evaluating
             else adapter.check_determinism(trained, spec.seeds.infer[0], spec.metrics),
-            fingerprint=adapter.fingerprint(),
         )
     except Exception:
         result["status"] = "failed"

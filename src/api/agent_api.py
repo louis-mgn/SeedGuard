@@ -11,8 +11,10 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Response
 from pydantic import BaseModel, Field
 
 from src.api.shared import load_manifest
+from src.api.ledger_checkpoint_dispatch import dispatch_ledger_checkpoint
 from src.db import agents as agents_db
 from src.db import connect, experiments
+from src.db.ledger import latest_head
 
 logger = logging.getLogger(__name__)
 
@@ -100,16 +102,19 @@ def agent_lease(body: LeaseBody, owner: str | None = Depends(require_agent_token
             adapters=body.adapters,
             checkpoints=body.checkpoints,
         )
+        head_before = latest_head(connection)
         leased = experiments.lease_experiment(
             connection,
             agent_id=body.agent_id,
             adapters=body.adapters,
             checkpoints=body.checkpoints,
         )
-        if leased is None:
-            connection.commit()
-            return Response(status_code=204)
+        checkpoint_needed = latest_head(connection) != head_before
         connection.commit()
+    if checkpoint_needed:
+        dispatch_ledger_checkpoint()
+    if leased is None:
+        return Response(status_code=204)
     try:
         defaults = load_manifest(leased["adapter"]).resources
     except ValueError:
@@ -151,13 +156,15 @@ def agent_post_job(
 ) -> dict[str, Any]:
     """Store one train-seed result JSON (idempotent on experiment/seed/attempt)."""
     with connect() as connection:
-        deny_impersonation(owner, lease_holder(connection, experiment_id))
+        agent_id = lease_holder(connection, experiment_id)
+        deny_impersonation(owner, agent_id)
         stored = experiments.save_experiment_job(
             connection,
             experiment_id,
             train_seed=body.train_seed,
             attempt=body.attempt,
             result=body.result,
+            agent_id=agent_id,
         )
         connection.commit()
     return stored
@@ -171,14 +178,17 @@ def agent_complete(
 ) -> dict[str, Any]:
     """Mark the experiment terminal and clear the lease."""
     with connect() as connection:
-        deny_impersonation(owner, lease_holder(connection, experiment_id))
+        agent_id = lease_holder(connection, experiment_id)
+        deny_impersonation(owner, agent_id)
         ok = experiments.complete_experiment(
             connection,
             experiment_id,
             status=body.status,
             stop_info=body.stop_info,
+            agent_id=agent_id,
         )
         if not ok:
             raise HTTPException(status_code=409, detail="Experiment already finished.")
         connection.commit()
+    dispatch_ledger_checkpoint()
     return {"experiment_id": experiment_id, "status": body.status}

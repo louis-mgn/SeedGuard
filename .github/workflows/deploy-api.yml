@@ -4,12 +4,8 @@ on:
   push:
     branches:
       - main
-    paths:
-      - src/**
-      - runner/**
-      - pyproject.toml
-      - poetry.lock
-      - .github/workflows/deploy-api.yml
+    paths-ignore:
+      - ledger-checkpoints/**
   workflow_dispatch:
 
 permissions:

@@ -28,7 +28,9 @@ from typing import Any
 
 from psycopg.types.json import Jsonb
 
+from src.db.ledger import append_entry
 from src.db.specs import save_spec
+from src.provenance import fingerprint_snapshot, normalize_fingerprint
 
 DEFAULT_LEASE_SECONDS = 15 * 60
 
@@ -53,6 +55,13 @@ def create_experiment(
     spec_id, _legacy_name = save_spec(connection, config)
     with connection.cursor() as cursor:
         cursor.execute(
+            "SELECT config_hash FROM specs WHERE spec_id = %s",
+            (spec_id,),
+        )
+        config_hash = cursor.fetchone()[0]
+
+    with connection.cursor() as cursor:
+        cursor.execute(
             """
             INSERT INTO experiments
                    (spec_id, status, stopping, resources, target_agent, updated_at)
@@ -68,6 +77,19 @@ def create_experiment(
             ),
         )
         experiment_id, status, created_at = cursor.fetchone()
+    _ = append_entry(
+        connection,
+        "EXPERIMENT_PREREGISTERED",
+        {
+            "experiment_id": experiment_id,
+            "spec_id": str(spec_id),
+            "config_hash": config_hash,
+            "spec": config,
+            "target_agent": target_agent,
+            "status": status,
+            "created_at": created_at.isoformat() if created_at else None,
+        },
+    )
     return {
         "experiment_id": experiment_id,
         "spec_id": str(spec_id),
@@ -179,21 +201,9 @@ def lease_experiment(
     adapters = adapters or []
     reported = json.dumps(checkpoints or {})
 
-    with connection.cursor() as cursor:
-        cursor.execute(
-            """
-            UPDATE experiments
-               SET status = CASE WHEN cancel_requested THEN 'cancelled' ELSE 'queued' END,
-                   lease_holder = NULL,
-                   lease_expires_at = NULL,
-                   updated_at = %s
-             WHERE status = 'running'
-               AND lease_expires_at IS NOT NULL
-               AND lease_expires_at < %s
-            """,
-            (now, now),
-        )
+    _requeue_expired_leases(connection, now)
 
+    with connection.cursor() as cursor:
         adapter_clause = "AND s.adapter_name = ANY(%s)" if adapters else ""
         params: list[Any] = [
             agent_id,
@@ -249,6 +259,88 @@ def lease_experiment(
     }
 
 
+def _requeue_expired_leases(connection: Any, now: datetime) -> None:
+    """Requeue expired work and log the worker loss without inventing a job result."""
+    with connection.cursor() as cursor:
+        cursor.execute(
+            """
+            SELECT e.experiment_id::text, e.lease_holder, e.lease_expires_at,
+                   e.cancel_requested, s.config_hash, s.adapter_name, s.backbone_name
+              FROM experiments e
+              JOIN specs s USING (spec_id)
+             WHERE e.status = 'running'
+               AND e.lease_expires_at IS NOT NULL
+               AND e.lease_expires_at < %s
+             FOR UPDATE OF e SKIP LOCKED
+            """,
+            (now,),
+        )
+        expired = cursor.fetchall()
+        for experiment_id, *_ in expired:
+            cursor.execute(
+                """
+                UPDATE experiments
+                   SET status = CASE
+                       WHEN cancel_requested THEN 'cancelled'
+                       ELSE 'queued'
+                   END,
+                       lease_holder = NULL,
+                       lease_expires_at = NULL,
+                       updated_at = %s
+                 WHERE experiment_id = %s::uuid
+                """,
+                (now, experiment_id),
+            )
+
+    for (
+        experiment_id,
+        lease_holder,
+        lease_expires_at,
+        cancel_requested,
+        config_hash,
+        adapter_name,
+        backbone_name,
+    ) in expired:
+        _ = append_entry(
+            connection,
+            "LEASE_EXPIRED",
+            {
+                "experiment_id": experiment_id,
+                "run": {"config_hash": config_hash, "status": "unknown"},
+                "lease": {
+                    "holder": lease_holder,
+                    "expired_at": (
+                        lease_expires_at.isoformat() if lease_expires_at else None
+                    ),
+                    "disposition": "cancelled" if cancel_requested else "requeued",
+                    "in_flight_job": "unknown",
+                },
+                "provenance": {
+                    "adapter": adapter_name,
+                    "backbone": backbone_name,
+                    "fingerprint": fingerprint_snapshot(
+                        adapter_name,
+                        backbone_name,
+                        error=RuntimeError(
+                            "worker lease expired before reporting its fingerprint"
+                        ),
+                    ),
+                },
+            },
+        )
+        if cancel_requested:
+            _ = append_entry(
+                connection,
+                "EXPERIMENT_CANCELLED",
+                {
+                    "experiment_id": experiment_id,
+                    "status": "cancelled",
+                    "source": "lease_expiry",
+                    "last_lease_holder": lease_holder,
+                },
+            )
+
+
 def heartbeat_experiment(
     connection: Any,
     experiment_id: str,
@@ -285,7 +377,8 @@ def heartbeat_experiment(
 def request_cancel(connection: Any, experiment_id: str) -> bool:
     """Queued → cancelled at once; running → flag the agent sees on heartbeat.
 
-    Returns False if the experiment is already terminal (or unknown).
+    Logs the cancellation request, and logs a terminal event if queued work is
+    cancelled immediately. Returns False for unknown or already-terminal work.
     """
     with connection.cursor() as cursor:
         cursor.execute(
@@ -296,11 +389,35 @@ def request_cancel(connection: Any, experiment_id: str) -> bool:
                    updated_at = %s
              WHERE experiment_id = %s::uuid
                AND status IN ('queued', 'running')
-         RETURNING experiment_id
+         RETURNING status, lease_holder
             """,
             (_utcnow(), experiment_id),
         )
-        return cursor.fetchone() is not None
+        row = cursor.fetchone()
+    if row is None:
+        return False
+    status, lease_holder = row
+    _ = append_entry(
+        connection,
+        "CANCEL_REQUESTED",
+        {
+            "experiment_id": experiment_id,
+            "status": status,
+            "lease_holder": lease_holder,
+        },
+    )
+
+    if status == "cancelled":
+        _ = append_entry(
+            connection,
+            "EXPERIMENT_CANCELLED",
+            {
+                "experiment_id": experiment_id,
+                "status": "cancelled",
+                "source": "cancel_request",
+            },
+        )
+    return True
 
 
 def save_experiment_job(
@@ -310,6 +427,7 @@ def save_experiment_job(
     train_seed: int,
     attempt: int,
     result: dict[str, Any],
+    agent_id: str | None = None,
 ) -> dict[str, Any]:
     """Idempotent insert: same (experiment, seed, attempt) is a no-op keep."""
     status = str(result.get("status") or "unknown")
@@ -341,6 +459,50 @@ def save_experiment_job(
             (experiment_id, train_seed, attempt, status, Jsonb(result)),
         )
         job_id = cursor.fetchone()[0]
+        cursor.execute(
+            """
+            SELECT s.config_hash, s.adapter_name, s.backbone_name
+              FROM experiments e
+              JOIN specs s ON s.spec_id = e.spec_id
+             WHERE e.experiment_id = %s::uuid
+            """,
+            (experiment_id,),
+        )
+        config_hash, adapter_name, backbone_name = cursor.fetchone()
+
+    result_metrics = result.get("metrics") or {}
+    event_type = {"completed": "RUN", "failed": "FAILED"}.get(status, "JOB")
+    fingerprint = normalize_fingerprint(
+        result.get("fingerprint"), adapter_name, backbone_name
+    )
+    _ = append_entry(
+        connection,
+        event_type,
+        {
+            "experiment_id": experiment_id,
+            "run": {
+                "job_id": job_id,
+                "config_hash": config_hash,
+                "agent_id": agent_id,
+                "train_seed": train_seed,
+                "attempt": attempt,
+                "split_seed": result.get("split_seed"),
+                "infer_seeds": list(result_metrics),
+                "status": status,
+            },
+            "provenance": {
+                "adapter": adapter_name,
+                "backbone": backbone_name,
+                "fingerprint": fingerprint,
+            },
+            "results": {
+                "checkpoint_hash": result.get("checkpoint_hash"),
+                "split_hash": result.get("split_hash"),
+                "metrics": result_metrics,
+            },
+            "error": result.get("error"),
+        },
+    )
     return {"stored": True, "job_id": job_id, "status": status}
 
 
@@ -381,6 +543,7 @@ def complete_experiment(
     *,
     status: str,
     stop_info: dict[str, Any] | None = None,
+    agent_id: str | None = None,
 ) -> bool:
     """Terminal update. Stores ``stop_info`` as JSON text in ``stop_reason``; clears lease."""
     if status not in {"completed", "failed", "cancelled"}:
@@ -403,4 +566,17 @@ def complete_experiment(
             """,
             (status, reason, _utcnow(), experiment_id),
         )
-        return cursor.fetchone() is not None
+        updated = cursor.fetchone() is not None
+    if not updated:
+        return False
+    _ = append_entry(
+        connection,
+        f"EXPERIMENT_{status.upper()}",
+        {
+            "experiment_id": experiment_id,
+            "status": status,
+            "stop_info": stop_info,
+            "agent_id": agent_id,
+        },
+    )
+    return True
