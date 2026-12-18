@@ -1,9 +1,3 @@
-"""OPTIONAL FOR THE MOMENT
-# Where checkpoints go. In a container this must be a mounted folder,
-# otherwise the file disappears when the container exits.
-ARTIFACT_DIR = os.environ.get("SEEDGUARD_ARTIFACTS", tempfile.gettempdir())
-"""
-
 from __future__ import annotations
 
 import hashlib
@@ -28,7 +22,7 @@ class DummyAdapter(Adapter):
         bs, scale = int(hp.get("batch_size", 32)), hp.get("init_scale", 1.0)
 
         X, y = data.load_dataset()
-        tr, va, _, split_hash = data.make_split(split_seed, len(X))
+        tr, va, _, split_hash = data.make_split(len(X))
         rngs = seeds.train_rngs(train_seed)
 
         w = rngs["init"].normal(scale=scale, size=X.shape[1])  # SOURCE: init
@@ -71,7 +65,7 @@ class DummyAdapter(Adapter):
         )  # 0.1 to have inference variation
 
         X, y = data.load_dataset()
-        _, _, te, _ = data.make_split(result.split_seed, len(X))
+        _, _, te, _ = data.make_split(len(X))
         w = np.load(result.checkpoint_path)
         rng = seeds.infer_rng(infer_seed)
 

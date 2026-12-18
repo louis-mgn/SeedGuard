@@ -37,7 +37,7 @@ from src.spec.schema import Spec
 
 
 class SlurmBackend:
-    """Implements the ``Backend`` protocol via Slurm + Singularity (Mode A)."""
+    """Implements the ``Backend`` protocol via Slurm + Singularity"""
 
     def __init__(
         self,
@@ -107,7 +107,7 @@ class SlurmBackend:
 {exports}
 cd {cwd}
 singularity exec {opts} --pwd {cwd} {shlex.quote(self.sif)} \\
-  python -m runner.run {shlex.quote(str(spec_path))} --train-seed {seed} --out {shlex.quote(str(out_json))}
+  python -m runner.run {shlex.quote(str(spec_path.resolve()))} --train-seed {seed} --out {shlex.quote(str(out_json))}
 """
         script_path = run_dir / f"seed{seed}.sbatch"
         script_path.write_text(script, encoding="utf-8")

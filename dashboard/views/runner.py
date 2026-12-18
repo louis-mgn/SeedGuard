@@ -1,7 +1,7 @@
 import streamlit as st
 from dashboard import api, form
 
-st.title("Runnner")
+st.title("Runner")
 
 # Upload: a config file
 uploaded = st.file_uploader("Drop a config here", type=["yaml", "yml"])

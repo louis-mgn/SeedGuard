@@ -34,9 +34,9 @@ def dataset_hash(X, y) -> str:
     return hashlib.sha256(X.tobytes() + y.tobytes()).hexdigest()[:16]
 
 
-def make_split(split_seed: int, n: int):
+def make_split(n: int):
     """60/20/20 split controlled ONLY by split_seed. Returns indices + hash."""
-    idx = seeds.split_rng(split_seed).permutation(n)
+    idx = seeds.split_rng().permutation(n)
     tr, va, te = (
         idx[: int(0.6 * n)],
         idx[int(0.6 * n) : int(0.8 * n)],

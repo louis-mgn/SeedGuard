@@ -4,13 +4,7 @@ Who calls this
 --------------
 ``python -m runner.run`` already runs *inside* a Singularity container on a
 GPU node. This adapter therefore only starts ``train_rec.py`` as a normal
-subprocess (``ECR_LAUNCHER=local``). It must not call ``sbatch`` itself.
-
-Mode B (legacy)
----------------
-The older design where the adapter submitted Slurm jobs lives in
-``executor_mode_b_legacy.py``. Set ``ECR_LAUNCHER=slurm`` only if you
-intentionally want that behaviour on a login node (not for the agent).
+subprocess. It must not call ``sbatch`` itself.
 
 Private workdirs
 ----------------
@@ -33,8 +27,6 @@ from src.adapters.ecr.scoring import load_rank_rows, score_rows
 from src.adapters.ecr.workdir import ECR_RUNS, ECR_SRC, job_workdir, prepare_workdir
 
 ECR_SIF = os.environ.get("ECR_SIF", str(Path.home() / "ecr/ecr.sif"))
-# Mode A default. Use ECR_LAUNCHER=slurm only for legacy Mode B.
-LAUNCHER = os.environ.get("ECR_LAUNCHER", "local")
 ECR_PYTHON = os.environ.get("ECR_PYTHON", "python")
 
 # Fixed ECR CLI flags shared by train and eval (dataset / batch / lengths).
@@ -74,51 +66,14 @@ FLAGS = [
 def run_ecr(
     args: list[str], log: Path, *, cwd: Path, env_extra: dict | None = None
 ) -> None:
-    """Run one ECR ``train_rec.py`` invocation.
-
-    Mode A (default): plain subprocess in ``cwd`` (already inside the container).
-    Mode B (``ECR_LAUNCHER=slurm``): ``sbatch --wait`` wrapping singularity — legacy only.
-    """
+    """Run one ECR ``train_rec.py`` invocation as a subprocess in ``cwd``."""
     env = {
         **os.environ,
         "WANDB_MODE": "offline",
-        "SINGULARITYENV_WANDB_MODE": "offline",
-        "SINGULARITYENV_PYTHONNOUSERSITE": "1",
         **(env_extra or {}),
     }
     log = Path(log)
     log.parent.mkdir(parents=True, exist_ok=True)
-
-    if LAUNCHER == "slurm":
-        # Legacy Mode B — only works on a login node, not inside the container.
-        inner = " ".join(
-            [
-                "singularity",
-                "exec",
-                "--nv",
-                "--pwd",
-                str(cwd),
-                ECR_SIF,
-                ECR_PYTHON,
-                "train_rec.py",
-                *FLAGS,
-                *args,
-            ]
-        )
-        subprocess.run(
-            [
-                "sbatch",
-                "--wait",
-                "--gres=gpu:1",
-                "--mem=48G",
-                "--time=08:00:00",
-                f"--output={log}",
-                f"--wrap={inner}",
-            ],
-            check=True,
-            env=env,
-        )
-        return
 
     try:
         with open(log, "w", encoding="utf-8") as handle:
@@ -188,6 +143,7 @@ class ECRAdapter(Adapter):
     manifest = MANIFEST
 
     def _train(self, lib_cfg, spec, train_seed, split_seed, on_epoch):
+        # split_seed useless no ?? should be removed
         # on_epoch is unused: train_rec.py does not call into SeedGuard callbacks.
         work = job_workdir(spec, train_seed)
         prepare_workdir(work)
@@ -217,6 +173,7 @@ class ECRAdapter(Adapter):
         return TrainResult(ckpt_dir, ckpt_hash, "redial", split_seed, spec)
 
     def load(self, spec, checkpoint):
+        # expects checkpoint to be the folder name under ECR_RUNS and not the hash !
         ckpt_dir, ckpt_hash = _find_checkpoint(ECR_RUNS / checkpoint / "save")
         return TrainResult(ckpt_dir, ckpt_hash, "redial", spec.seeds.split, spec)
 
@@ -261,7 +218,7 @@ class ECRAdapter(Adapter):
         return score_rows(rows, metrics)
 
     def fingerprint(self):
-        """Provenance blob stored on every job result (commit, image, launcher)."""
+        """Provenance blob stored on every job result (commit, image)."""
         status = _git("status", "--porcelain")
         return {
             "adapter": "ecr",
@@ -269,7 +226,6 @@ class ECRAdapter(Adapter):
             "ecr_dirty": None if status is None else bool(status),
             "sif": ECR_SIF,
             "sif_sha256": os.environ.get("ECR_SIF_SHA256"),
-            "launcher": LAUNCHER,
             "ecr_src": str(ECR_SRC),
         }
 
