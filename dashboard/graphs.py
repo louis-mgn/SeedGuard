@@ -14,7 +14,7 @@ MEAN_COLOR = "#2ec4b6"
 BASELINE_COLOR = "#7c9cff"
 SPREAD_COLOR = "#e89c3f"
 DASHED = (0, (3, 2.5))
-BAND = 0.7  # height of metric's bar
+BAND = 0.55  # height of metric's bar
 
 
 def seed_stats(scores):
@@ -100,7 +100,7 @@ def mean_vs_baseline_chart(result, metrics, baselines, infer_seeds=None):
             axes.text(mean + std, row, f"  {text}", va="center", color=TEXT, fontsize=9)
 
     # The baseline dashed line
-    reach = BAND * 0.7
+    reach = BAND / 2 + 0.08
     for row, value in marked:
         axes.vlines(
             value,
