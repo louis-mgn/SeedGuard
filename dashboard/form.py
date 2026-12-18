@@ -50,25 +50,36 @@ def agent_picker(adapter: str, mode: str) -> str | None:
         st.error(str(error))
         st.stop()
 
-    usable = [
-        a["agent_id"]
-        for a in agents
-        if a["online"] and adapter in (a["adapters"] or [adapter])
-    ]
+    supported = [a for a in agents if adapter in (a["adapters"] or [adapter])]
+    usable = [a["agent_id"] for a in supported if a["online"]]
     if not usable:
         st.warning("No agent is online, so nothing can run yet.")
 
-    options = usable if mode == "evaluate" else [ANY_AGENT] + usable
-    if st.session_state.get("agent_id") not in options:
+    options = list(usable) if mode == "evaluate" else [ANY_AGENT] + usable
+
+    chosen = st.session_state.get("agent_id")
+    if chosen not in options and chosen in [a["agent_id"] for a in supported]:
+        options.append(chosen)
+    elif chosen not in options:
         st.session_state.pop("agent_id", None)
 
     choice = st.selectbox(
         "Agent",
         options,
         key="agent_id",
+        format_func=lambda a: a if a in usable or a == ANY_AGENT else f"{a} (offline)",
         help="Checkpoints live on one machine, so an evaluation needs its agent.",
     )
     return None if choice == ANY_AGENT else choice
+
+
+# Checkpoints an agent reported. An agent that stops reporting keeps the list it had.
+def checkpoint_choices(adapter: str, agent_id: str | None) -> list[str]:
+    remembered = st.session_state.setdefault("known_checkpoints", {})
+    listed = api.list_checkpoints(adapter, agent_id)
+    if listed:
+        remembered[(adapter, agent_id)] = listed
+    return remembered.get((adapter, agent_id), [])
 
 
 # Builds the form, returns what is in the fields
@@ -105,7 +116,7 @@ def config_form() -> dict:
         if values["mode"] == "evaluate":
             values["checkpoints"] = st.multiselect(
                 "Checkpoints",
-                api.list_checkpoints(values["adapter"], values["agent_id"]),
+                checkpoint_choices(values["adapter"], values["agent_id"]),
                 key="checkpoints",
             )
 
