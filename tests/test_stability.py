@@ -43,3 +43,17 @@ class StabilityTests(unittest.TestCase):
 
 if __name__ == "__main__":
     _ = unittest.main()
+
+
+class ConfidenceAndLeadTests(unittest.TestCase):
+    def test_margin_of_error_uses_the_t_distribution(self):
+        from src.stats.stability import margin_of_error
+
+        # n=3, std=0.1: t(2)=4.303 -> 4.303 * 0.1 / sqrt(3)
+        self.assertAlmostEqual(margin_of_error([0.1, 0.2, 0.3]), 4.303 * 0.1 / 3**0.5)
+
+    def test_margin_of_error_needs_two_values(self):
+        from src.stats.stability import margin_of_error
+
+        self.assertIsNone(margin_of_error([0.5]))
+        self.assertIsNone(margin_of_error([0.5, None]))

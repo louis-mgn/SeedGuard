@@ -203,27 +203,29 @@ st.caption(
 )
 
 
-# Seed scores, lead-vs-spread chart and PDF export
+# Seed scores, model-vs-baseline chart and PDF export
 st.divider()
 st.header("Case study")
-with st.expander("Claimed lead over baseline"):
+with st.expander("Baseline score"):
     st.caption(
-        "Enter the improvement claimed for each metric. It is drawn next to the seed spread in the chart below. Kept while this browser tab stays open."
+        "Enter the baseline's score for each metric. It is drawn next to the model's mean in the "
+        "chart below, and the difference is compared with the seed noise. "
+        "Kept while this browser tab stays open."
     )
 
-    # Typed leads are remembered per experiment for the browser session
-    saved_leads = st.session_state.setdefault("saved_leads", {}).get(experiment_id, {})
-    lead_rows = st.data_editor(
+    # Typed baselines are remembered per experiment for the browser session
+    saved = st.session_state.setdefault("saved_baselines", {}).get(experiment_id, {})
+    baseline_rows = st.data_editor(
         pd.DataFrame(
-            {"metric": metrics, "lead": [saved_leads.get(m, "") for m in metrics]}
+            {"metric": metrics, "baseline": [saved.get(m, "") for m in metrics]}
         ),
-        key=f"leads-{experiment_id}",
+        key=f"baselines-{experiment_id}",
         column_config={
             "metric": "Metric",
-            "lead": st.column_config.TextColumn(
-                "Lead over baseline",
-                help="Claimed lead over a baseline, e.g. 0.05. Leave empty for none: "
-                "without any lead the chart shows mean vs spread.",
+            "baseline": st.column_config.TextColumn(
+                "Baseline score",
+                help="The baseline's score on this metric, e.g. 0.82. Leave empty for none: "
+                "without any baseline the chart shows only the model.",
                 validate=r"^(-?(\d+\.?\d*|\.\d+))?$",  # empty or a number
                 alignment="right",
             ),
@@ -233,23 +235,27 @@ with st.expander("Claimed lead over baseline"):
         # This weird calculation makes sure the inner table is not scrollable which annoyed me af
         height=35 * (len(metrics) + 1) + 3,
     )
-    st.session_state["saved_leads"][experiment_id] = dict(
-        zip(lead_rows["metric"], lead_rows["lead"].fillna(""))
+    st.session_state["saved_baselines"][experiment_id] = dict(
+        zip(baseline_rows["metric"], baseline_rows["baseline"].fillna(""))
     )
-lead_numbers = pd.to_numeric(lead_rows["lead"], errors="coerce")
-leads = {
-    metric: lead
-    for metric, lead in zip(lead_rows["metric"], lead_numbers)
-    if pd.notna(lead)
+baseline_numbers = pd.to_numeric(baseline_rows["baseline"], errors="coerce")
+baselines = {
+    metric: baseline
+    for metric, baseline in zip(baseline_rows["metric"], baseline_numbers)
+    if pd.notna(baseline)
 }
 
-table = graphs.seed_scores_table(result, metrics, leads, infer_seeds)
+table = graphs.seed_scores_table(result, metrics, baselines, infer_seeds)
 st.subheader("Seed scores")
 st.dataframe(table, hide_index=True, width="stretch")
-st.caption("Spread = best seed minus worst seed.")
+st.caption(
+    "Std and the 95% CI of the mean (t-distribution) count each distinct checkpoint once. "
+    "Spread = best seed minus worst seed. DIFF = model mean minus baseline; "
+    "DIFF / STD = that difference in seed standard deviations."
+)
 
-figure = graphs.lead_vs_spread_chart(result, metrics, leads, infer_seeds)
-st.subheader("Lead vs seed spread")
+figure = graphs.mean_vs_baseline_chart(result, metrics, baselines, infer_seeds)
+st.subheader("Model vs baseline")
 with st.container(border=True):
     st.pyplot(figure)
 

@@ -134,6 +134,16 @@ class ShapeTests(unittest.TestCase):
         )
         self.assertEqual(result.scores("mse"), {"1": 0.1})
 
+    def test_independent_scores_count_a_repeated_checkpoint_once(self):
+        a = job(1, **{"0": {"mse": 0.1}})
+        b = job(2, **{"0": {"mse": 0.1}})
+        c = job(3, **{"0": {"mse": 0.3}})
+        a["checkpoint_hash"] = b["checkpoint_hash"] = "same"
+        c["checkpoint_hash"] = "other"
+        result = ExperimentResult("x", [a, b, c])
+        self.assertEqual(len(result.scores("mse")), 3)
+        self.assertEqual(len(result.independent_scores("mse")), 2)
+
     def test_round_trips_through_the_envelope(self):
         payload = self.result.as_dict()
         self.assertEqual(

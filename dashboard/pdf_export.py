@@ -69,7 +69,10 @@ def build_pdf(
         Paragraph("Seed scores", styles["Heading2"]),
         pdf_table(table),
         Spacer(1, 1 * cm),
-        Paragraph("Spread = best seed minus worst seed.", styles["Normal"]),
+        Paragraph(
+            "Std and 95% CI count each distinct checkpoint once. Spread = best seed minus worst seed.",
+            styles["Normal"],
+        ),
         PageBreak(),
         Image(image_file, width=width * scale, height=height * scale),
     ]

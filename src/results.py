@@ -135,6 +135,23 @@ class ExperimentResult:
                 )  # drop float noise like 0.15000000000000002
         return rows
 
+    def independent_scores(
+        self, metric: str, infer_seeds: list[str] | None = None
+    ) -> dict[str, float]:
+        """scores(), but a checkpoint that appears more than once (same hash) counts once."""
+        seen: set[str] = set()
+        rows = {}
+        for j in self.done:
+            checkpoint = j.get("checkpoint_hash")
+            if checkpoint in seen:
+                continue
+            if checkpoint:
+                seen.add(checkpoint)
+            values = self._values(j, metric, infer_seeds)
+            if values:
+                rows[job_id(j)] = round(mean(values), 12)
+        return rows
+
     def stability(
         self, infer_seeds: list[str] | None = None
     ) -> dict[str, dict[str, Any]]:
