@@ -73,7 +73,7 @@ However, it is still tied to the database via its payload (that should include t
 ### Remarks
 
 Several normalization issues can be noticed :
-- 1NF (first normal form) requires that every column holds atomic (indivisible) values and that there are no repeating groups or arrays. Would have been fine if we treated the JSON documents as an opque immutable blob like for the `payload` in the *ledger_entries* table. However, we do need to parse and/or update partially the other ones. We justify that
+- 1NF (first normal form) requires that every column holds atomic (indivisible) values and that there are no repeating groups or arrays. Would have been fine if we treated the JSON documents as an opque immutable blob like for the `payload` in the *ledger_entries* table. However, we do need to parse and/or update partially the other ones. We consider that it is acceptable since JSON blob like `specs.raw_config` and `experiment_jobs.result_blob` represent structures that vary wildly across models and are stored/retrieved as whole documents.
 - No 2NF violation, since all of our tables use single-column primary keys (*experiment_jobs* has a composite unique constraint but only one actual primary key that is the surrogate key `id`)
 - Concerning 3NF (2NF + no transitive dependencies, non-key columns should not depend on other non-key columns):
     - in *specs*, `adapter_name` and `backbone_name` depend on `raw_config` since they are extracted, duplicated from it for easier indexing, that's **denormalization** which would be acceptable in that case since rows from *specs* are append-only.
@@ -443,6 +443,8 @@ AI-LAB offers two methods for running jobs:
 
 **Workflow inside the cluster**: the agent receives a training or evaluation job from SeedGuard API, it looks up the corresponding image path (pulled beforehand). Then the agent generates and submits a SLURM batch Script (through the backend that the agent just built) to the compute queue. SLURM allocates a compte node with GPU, the job starts the container so the code runs inside container's environment while saving checkpoints back in a Ceph storage mounted on the cluster.
 
+/!\ so (vocabulary wise) 1 SLURM batch script = 1 job = 1 seed  /!\ 
+
 ---
 
 Ceph is a free, open-source software-defined storage platform that combines object, block, and file storage into a single distributed cluster on standard hardware
@@ -725,6 +727,7 @@ changed the record afterwards.
   past entry breaks every later hash.
 
 *Ledger and anchor*
+c.f report directly 
 
 **Not implemented**
 
