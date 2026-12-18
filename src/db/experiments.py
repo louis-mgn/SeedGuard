@@ -32,6 +32,7 @@ from psycopg.types.json import Jsonb
 from src.db.ledger import append_entry
 from src.db.specs import save_spec
 from src.provenance import fingerprint_snapshot, normalize_fingerprint
+from src.spec.schema import Spec
 
 DEFAULT_LEASE_SECONDS = 15 * 60
 
@@ -161,12 +162,12 @@ def get_experiment(connection: Any, experiment_id: str) -> dict[str, Any] | None
 
 
 def list_experiments(connection: Any) -> list[dict[str, Any]]:
-    """Newest-first id/status/created_at/adapter/backbone list (no job blobs)."""
+    """Newest-first id/status/created_at/adapter/backbone/mode list (no job blobs)."""
     with connection.cursor() as cursor:
         cursor.execute(
             """
             SELECT e.experiment_id::text, e.status, e.created_at,
-                   s.adapter_name, s.backbone_name
+                   s.adapter_name, s.backbone_name, s.raw_config
             FROM experiments e
             JOIN specs s USING (spec_id)
             ORDER BY e.created_at DESC NULLS LAST
@@ -179,8 +180,9 @@ def list_experiments(connection: Any) -> list[dict[str, Any]]:
                 "created_at": created_at.isoformat() if created_at else None,
                 "adapter": adapter_name,
                 "backbone": backbone_name,
+                "mode": raw_config.get("mode", Spec.model_fields["mode"].default),
             }
-            for exp_id, status, created_at, adapter_name, backbone_name in cursor.fetchall()
+            for exp_id, status, created_at, adapter_name, backbone_name, raw_config in cursor.fetchall()
         ]
 
 

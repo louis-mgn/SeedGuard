@@ -56,11 +56,12 @@ if chosen_status:
     table = table[table["status"] == chosen_status]
 
 selection = st.dataframe(
-    table[["created_at", "adapter", "backbone", "status", "experiment_id"]],
+    table[["created_at", "adapter", "backbone", "mode", "status", "experiment_id"]],
     column_config={
         "created_at": "Created",
         "adapter": "Adapter",
         "backbone": "Model",
+        "mode": "Mode",
         "status": "Status",
         "experiment_id": "ID",
     },
@@ -151,7 +152,7 @@ chosen_infer_seeds = infer_col.multiselect(
 )
 infer_seeds = chosen_infer_seeds or None  # None = every infer seed
 
-index_name = "checkpoint" if detail.get("mode") == "evaluate" else "train seed"
+index_name = "checkpoint" if detail["spec"].get("mode") == "evaluate" else "train seed"
 matrix, infer_columns = tables.seed_matrix(result, metric, infer_seeds, index_name)
 styled_matrix, has_colours = tables.styled_matrix(matrix, infer_columns)
 st.dataframe(styled_matrix)
