@@ -61,11 +61,6 @@ class ScoringTests(unittest.TestCase):
 
 
 class ExecutorModeATests(unittest.TestCase):
-    def test_default_launcher_is_local(self):
-        from src.adapters.ecr import executor as ex
-
-        self.assertEqual(ex.LAUNCHER, "local")
-
     def test_train_uses_workdir_and_run_ecr(self):
         from src.adapters.ecr.executor import ECRAdapter
 

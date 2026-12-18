@@ -1,7 +1,7 @@
 """
 Job runner: ONE job = ONE training seed + all its inference seeds.
 
-This is the *innermost* unit of Mode A. On the cluster it runs inside
+On the cluster it runs inside
 Singularity (started by SlurmBackend). Locally, LocalProcessBackend starts
 the same CLI as a subprocess.
 

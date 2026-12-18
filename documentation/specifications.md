@@ -1,5 +1,9 @@
 # Architecture proposal
 
+## Disclaimer
+
+**This was the original draft of the project. Kept it for reference.**
+
 ## Idea
 
 We want to keep the system model-agnostic, so that different models can be tested out. To this end, we also don't store datasets.

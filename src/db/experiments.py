@@ -7,13 +7,12 @@ talks to Postgres directly.
 Live ``experiments`` columns (do not invent extras):
   experiment_id, spec_id, status, stopping, resources,
   lease_holder, lease_expires_at, cancel_requested, stop_reason,
-  created_at, updated_at
+  created_at, completed_at
 
 Related tables
 --------------
-- ``specs`` — hashed YAML config (via ``save_spec``)
-- ``experiment_jobs`` — one row per (experiment, train_seed, attempt)
-- ``experiment_decisions`` — audit log of ``decide()`` payloads
+- ``specs`` - hashed YAML config (via ``save_spec``)
+- ``experiment_jobs`` - one row per (experiment, train_seed, attempt)
 
 Status flow: ``queued`` → ``running`` (leased) → ``completed``|``failed``|``cancelled``.
 Expired leases are reset to ``queued`` so another agent can pick them up.
@@ -360,10 +359,10 @@ def heartbeat_experiment(
             UPDATE experiments
                SET lease_expires_at = %s,
                    updated_at = %s
-             WHERE experiment_id = %s::uuid
+            WHERE experiment_id = %s::uuid
                AND status = 'running'
                AND lease_holder = %s
-         RETURNING cancel_requested
+            RETURNING cancel_requested
             """,
             (expires, now, experiment_id, agent_id),
         )
@@ -437,10 +436,11 @@ def save_experiment_job(
     with connection.cursor() as cursor:
         cursor.execute(
             """
-            SELECT id::text, status FROM experiment_jobs
-             WHERE experiment_id = %s::uuid
-               AND train_seed = %s AND attempt = %s
-             LIMIT 1
+            SELECT id::text, status
+            FROM experiment_jobs
+            WHERE experiment_id = %s::uuid
+            AND train_seed = %s AND attempt = %s
+            LIMIT 1
             """,
             (experiment_id, train_seed, attempt),
         )

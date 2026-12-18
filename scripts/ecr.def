@@ -36,7 +36,6 @@ From: python:3.10-slim
     export PYTHONPATH=/app
     export WANDB_MODE=offline
     export PYTHONUNBUFFERED=1
-    export ECR_LAUNCHER=local
 
 %runscript
     exec python -m runner.run "$@"

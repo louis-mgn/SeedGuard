@@ -73,7 +73,7 @@ class Manifest:
 
 @dataclass
 class TrainResult:
-    checkpoint_path: str
+    checkpoint_path: str  # not returned by the runner = does not appear in db or anywhere (still used in the executors though so keep it)
     checkpoint_hash: str
     split_hash: (
         str  # ties the run to the exact data partition, if we implement it like that !!
@@ -84,7 +84,7 @@ class TrainResult:
     stopped_early: bool = False
 
 
-# IF WE DO EARLY STOPPING
+# IF WE DO EARLY STOPPING, was not implemented that way i think !! check it
 # Called after each epoch: (epoch, metrics_dict) -> True means "stop now".
 # This is how the scheduler gets partial results AND can kill a run early.
 EpochCallback = Callable[[int, dict], bool]

@@ -170,20 +170,6 @@ def agent_post_job(
     return stored
 
 
-@router.post("/experiments/{experiment_id}/decisions", deprecated=True)
-def agent_post_decision(
-    experiment_id: str,
-    body: DecisionBody,
-    owner: str | None = Depends(require_agent_token),
-) -> dict[str, Any]:
-    logger.warning(
-        "Deprecated /decisions call from %s for %s; update its agent bundle",
-        owner or "an unbound token",
-        experiment_id,
-    )
-    return {"experiment_id": experiment_id, "stored": False}
-
-
 @router.post("/experiments/{experiment_id}/complete")
 def agent_complete(
     experiment_id: str,

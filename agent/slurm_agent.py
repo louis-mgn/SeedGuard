@@ -1,10 +1,8 @@
 from __future__ import annotations
 
 import argparse
-import getpass
 import json
 import os
-import socket
 import sys
 import threading
 import time
@@ -19,10 +17,6 @@ from src.scheduler.backends.slurm import SlurmBackend
 from src.scheduler.experiment import run_experiment
 from src.spec.checkpoints import from_glob
 from src.spec.schema import Spec
-
-
-def default_agent_id() -> str:
-    return f"{getpass.getuser()}@{socket.gethostname()}"
 
 
 def log(message: str) -> None:
@@ -287,6 +281,8 @@ class SlurmAgent:
 
         def on_seed_done(seed: int, result: dict[str, Any]) -> None:
             # Persist each seed as soon as it finishes (not only at the end).
+            print(f"call on_seed_done : {result}")
+            # also add agent_id in the api request !! so that i can store it...
             _ = self.api.request(
                 "POST",
                 f"/agent/experiments/{experiment_id}/jobs",
@@ -299,6 +295,8 @@ class SlurmAgent:
             log(f"{experiment_id} seed {seed} -> {result.get('status')}")
 
         def on_decision(decision: dict[str, Any]) -> None:
+            # Audit trail for decide(); also a cheap point to notice cancel / lost lease.
+            # should remove input decision
             if keeper.lost.is_set():
                 raise LeaseLost(experiment_id)
             if keeper.cancelled.is_set():
@@ -374,7 +372,7 @@ def main(argv: list[str] | None = None) -> int:
         default=os.environ.get("SEEDGUARD_AGENT_TOKEN", ""),
         help="Bearer token (or SEEDGUARD_AGENT_TOKEN)",
     )
-    _ = parser.add_argument("--agent-id", default=default_agent_id())
+    _ = parser.add_argument("--agent-id", required=True)
     _ = parser.add_argument(
         "--adapters",
         default="dummy",
