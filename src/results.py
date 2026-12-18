@@ -77,6 +77,17 @@ class ExperimentResult:
             "failed": len(self.failed),
         }
 
+    def progress_label(self) -> str:
+        "Badge text: jobs done and, while the run is going, how many are left."
+
+        done, total = len(self.done), self.expected
+        left = total - done - len(self.failed)
+        if self.status in ("queued", "running") and left > 0:
+            return f"{done} done, up to {left} left"
+        if self.status == "completed" and done < total:
+            return f"{done} jobs done, stopped early"
+        return f"{done} of {total} jobs done"
+
     @property
     def metrics(self) -> list[str]:
         return sorted(

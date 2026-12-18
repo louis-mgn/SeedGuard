@@ -1,7 +1,7 @@
 import pandas as pd
 import streamlit as st
 
-from dashboard import api, graphs, pdf_export, tables
+from dashboard import api, badges, graphs, pdf_export, tables
 from src.results import ExperimentResult
 
 # Developer mode is kept in the session, so it stays on across reruns until toggled off
@@ -82,27 +82,10 @@ except RuntimeError as error:
     st.stop()
 
 result = ExperimentResult.from_detail(detail)
-progress = result.progress
-
-# Status
 status = result.status or "unknown"
-color = {
-    "running": "blue",
-    "completed": "green",
-    "failed": "red",
-    "cancelled": "orange",
-}
 
 # Badges (info about the experiment run)
-with st.container(horizontal=True):
-    st.badge(status.capitalize(), color=color.get(status, "gray"))
-    st.badge(
-        f"{progress['completed']} of {progress['total']} jobs done",
-        color=color.get(status, "gray"),
-    )
-    agent = detail.get("lease_holder") or detail.get("target_agent")
-    if agent:
-        st.badge(agent, color="gray", icon=":material/dns:")
+badges.show_badges(experiment_id, detail, result)
 
 if is_developer and detail.get("stop_info"):
     st.caption(f"stop_info: `{detail['stop_info']}`")
