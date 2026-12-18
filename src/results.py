@@ -84,7 +84,7 @@ class ExperimentResult:
         left = total - done - len(self.failed)
         if self.status in ("queued", "running") and left > 0:
             return f"{done} done, up to {left} left"
-        if self.status == "completed" and done < total:
+        if self.status == "completed" and done + len(self.failed) < total:
             return f"{done} jobs done, stopped early"
         return f"{done} of {total} jobs done"
 
@@ -156,10 +156,10 @@ class ExperimentResult:
             checkpoint = j.get("checkpoint_hash")
             if checkpoint in seen:
                 continue
-            if checkpoint:
-                seen.add(checkpoint)
             values = self._values(j, metric, infer_seeds)
             if values:
+                if checkpoint:
+                    seen.add(checkpoint)  # only a checkpoint that scored counts as seen
                 rows[job_id(j)] = round(mean(values), 12)
         return rows
 

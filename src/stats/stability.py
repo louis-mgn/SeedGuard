@@ -77,8 +77,11 @@ def margin_of_error(values):
         2.048,
         2.045,
         2.042,  # n = 31
-    ]  # bigger n -> constant 1.96 (see below)
+    ]  # beyond this: 2.0 up to 60 degrees of freedom, then 1.96
 
     degrees = len(values) - 1
-    t_value = t_values[degrees - 1] if degrees <= len(t_values) else 1.96
+    if degrees <= len(t_values):
+        t_value = t_values[degrees - 1]
+    else:
+        t_value = 2.0 if degrees <= 60 else 1.96
     return t_value * stdev(values) / len(values) ** 0.5

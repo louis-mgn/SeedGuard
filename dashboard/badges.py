@@ -1,5 +1,7 @@
 """The status badges of the Results page, kept up to date while an experiment is running."""
 
+import time
+
 import streamlit as st
 
 from dashboard import api
@@ -12,7 +14,7 @@ COLORS = {
     "cancelled": "orange",
 }
 LIVE = ("queued", "running")
-POLL = "10s"
+POLL_SECONDS = 10
 
 
 def _state(result):
@@ -26,9 +28,13 @@ def show_badges(experiment_id, detail, result):
     status = result.status or "unknown"
     color = COLORS.get(status, "gray")
 
-    @st.fragment(run_every=POLL if status in LIVE else None)
+    @st.fragment(run_every=f"{POLL_SECONDS}s" if status in LIVE else None)
     def badges():
-        if status in LIVE:
+        # The body also runs on every click elsewhere on the page: only ask the API when due
+        now = time.monotonic()
+        last = st.session_state.setdefault("badges_checked", now)
+        if status in LIVE and now - last >= POLL_SECONDS - 1:
+            st.session_state["badges_checked"] = now
             try:
                 latest = ExperimentResult.from_detail(api.get_experiment(experiment_id))
             except RuntimeError:
