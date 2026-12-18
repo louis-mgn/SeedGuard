@@ -16,7 +16,7 @@ ARTIFACT_DIR = ARTIFACT_ROOT / MANIFEST.name
 class DummyAdapter(Adapter):
     manifest = MANIFEST
 
-    def _train(self, lib_cfg, spec, train_seed, on_epoch):
+    def _train(self, lib_cfg, spec, train_seed, split_seed, on_epoch):
         hp = spec.hyperparameters
         lr, epochs = hp.get("learning_rate", 0.05), int(hp.get("epochs", 30))
         bs, scale = int(hp.get("batch_size", 32)), hp.get("init_scale", 1.0)
@@ -47,7 +47,9 @@ class DummyAdapter(Adapter):
         os.makedirs(ARTIFACT_DIR, exist_ok=True)
         path = os.path.join(ARTIFACT_DIR, f"{ckpt_hash}.npy")  # named by its hash
         np.save(path, w)
-        return TrainResult(path, ckpt_hash, split_hash, spec, curve, stopped)
+        return TrainResult(
+            path, ckpt_hash, split_hash, split_seed, spec, curve, stopped
+        )
 
     def load(self, spec, checkpoint):
         path = ARTIFACT_DIR / checkpoint
@@ -63,7 +65,7 @@ class DummyAdapter(Adapter):
         )  # 0.1 to have inference variation
 
         X, y = data.load_dataset()
-        _, _, te, _ = data.make_split(result.split_seed, len(X))
+        _, _, te, _ = data.make_split(len(X))
         w = np.load(result.checkpoint_path)
         rng = seeds.infer_rng(infer_seed)
 
