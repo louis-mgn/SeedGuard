@@ -48,7 +48,7 @@ This table stores the output of individual training runs for specific training s
 *agents*:
 - agent_id (text): unique identifier for the agent that defaults to  user@hostname
 - adapters (jsonb): a list of adapters supported by this agent (got directly from cluster)
-- checkpoints (jsonb): list of the checkpoints stored on this cluster (cluster equivalent to agent, because one agent lives on one cluster)
+- checkpoints (jsonb): list of the checkpoints (identifiers) stored on this cluster (cluster equivalent to agent, because one agent lives on one cluster)
 - last_seen_at (timestamptz): last time called 
 - created_at (timestamptz): first time it's used (log purpose)
 
@@ -215,8 +215,7 @@ The scheduler decides how many training seeds an experiment needs and runs them.
 Its goal is to stop as soon as the metrics are stable across seeds, rather than
 always training every seed in the list (about 3 h 45 min per seed for ECR).
 
-It is not a separate service. It runs inside the agent on the cluster, and is split
-in two so the logic can be tested without a cluster:
+It is not a separate service. It runs inside the agent on the cluster, and is split in two so the logic can be tested without a cluster:
 
 - **The decision** (`decide`) is a pure function (=the function return values are identical for identical arguments + no side effects). Its inputs are the experiment's seed pool, the results of the seeds already finished, the stopping rule and the metric. It reads and writes nothing, and returns either `run <seeds>` or `stop`, with the reason and the numbers behind it.
 - **The execution** (the agent's loop, in `run_experimentin()`, `src/scheduler/experiment.py`) calls `decide`, submits the chosen seeds to Slurm, waits for them, posts each result to the API, and calls `decide` again.
@@ -224,7 +223,7 @@ in two so the logic can be tested without a cluster:
 #### The loop
 
 1. Ask `decide` what to do, given the results so far (none at the start).
-2. If `run`: submit one Slurm job per seed, all at once so they run in parallel, and wait until the whole batch is finished.
+2. If `run`: submit one Slurm job per seed (= a batch !), all at once so they run in parallel, and wait until the whole batch is finished.
 3. Post each seed's result as it arrives. Go back to step 1.
 4. If `stop`: report the experiment as completed, with the stop reason.
 
@@ -296,7 +295,7 @@ Once the counter hits the patience value (for example, 5 epochs in a row with no
 
 ### Runner 
 
-The runner (`runner/run.py`) executes **one job: one training seed and all of its inference seeds**. In the use case with AI-Lab, it runs on a compute node (but lives on the login node with alongside the agent), inside the adapter's container. It is started by the Slurm script the agent generates. 
+The runner (`runner/run.py`) executes **one job: one training seed and all of its inference seeds**. In the use case with AI-Lab, it runs in the container on the node, using code mounted from the shared filesystem. It is started by the Slurm script the agent generates. 
 
 The runner:
 
@@ -442,7 +441,7 @@ AI-LAB offers two methods for running jobs:
 
 ---
 
-**Workflow inside the cluster**: the agent receives a training or evaluation job from SeedGuard API, it looks up the corresponding image path  (pulled beforehand). Then the agent generates and submits a SLURM batch Script to the compute queue. SLURM allocates a compte node with GPU, the job starts the container so the code runs inside container's environment while saving checkpoints back in a Ceph storage mounted on the cluster. 
+**Workflow inside the cluster**: the agent receives a training or evaluation job from SeedGuard API, it looks up the corresponding image path (pulled beforehand). Then the agent generates and submits a SLURM batch Script (through the backend that the agent just built) to the compute queue. SLURM allocates a compte node with GPU, the job starts the container so the code runs inside container's environment while saving checkpoints back in a Ceph storage mounted on the cluster. 
 
 ---
 
@@ -512,7 +511,7 @@ The only channel between agent and node: spec.yaml in, seedN.json out, plus logs
 
 #### RECAP SCHEMA
 
-![]()
+![overview design](./overview_architecture.drawio.png)
 
 
 ---
@@ -562,124 +561,176 @@ documentation/seedguard-option2-team-plan.md
 ```
 
 
-## 3 main axes 
+## 3 main axes
 
-Recap the features implemented for each part of the project + various remarks (for instance what is lacking, ideas for potential further development). 
+For each axis: what the project set out to do (the use cases of the first
+architecture proposal), what is implemented, and what is missing.
 
-### Scalability 
+### Scalability
 
-Ok guys, good news, we are completely done with infra work, just need someone to review and merge my PRs and do a migration for the agents table and then we can all use our own accounts to create experiments. I have created a document that can be used (once the PRs are merged and tested) and the good part about all of this is that it greatly improves all three aspects of our project. It makes it more scalable because we can use multiple agents at once, more secure thanks to the agent id and token pair identity check and more usable (especially if we consider this as an open source project where any user could login with PAT on their server and spin up their own agent). So good for both functionality and worth a report mention. Besides support for more models and datasets (aka more adapters) everything is in place for scalability, but if I miss something and it's not like that, let me know. Other than that still some work to do on security, databases, cleanup and the big scary one which is the report, so we need all hands on deck for this last 2 weeks (time to tryhard guys). The more detailed and polished document has been pushed on main (praise Claude), but the original which is my clumsy handwritten one I can put here, follow mine and if something doesn't work default to the one in the repo.
+**Goal.** Run many experiments, on several clusters and for several model
+families, without changing the core system. Make the scheduler's actions visible.
 
-### Usability 
+**Implemented**
 
-Reminder that our project is doing right now **Evaluation stability analysis**:
+- **Several agents.** Each cluster runs its own agent. The `agents` table is a
+  registry (adapters supported, checkpoints present, last call), and
+  `experiments.target_agent` pins an experiment to one agent (NULL = any agent).
+  Experiments are claimed with a locking query (`FOR UPDATE SKIP LOCKED`), so two
+  agents never take the same one and several experiments run at the same time.
+- **Parallel seeds.** The seeds of one batch are submitted to Slurm at once and run
+  in parallel, up to the agent's `max_parallel`. Training dominates the cost
+  (about 3 h 45 min per ECR seed), so this is where time is saved.
+- **Adaptive number of seeds.** The scheduler stops as soon as the scores are stable,
+  so a stable model needs fewer trainings than the full seed list.
+- **Model-agnostic by construction.** The runner command is identical for every
+  adapter, results are stored as an opaque JSON blob, and the adapter's resources
+  and stopping rule live in its manifest. A new model family is a new adapter folder
+  and image (`manifest.py`, `executor.py`, `.def`), plus `--image <adapter>=<path>`
+  on the agent. The agent, the API, the scheduler and the database schema are not
+  touched. Three adapters exist: `dummy`, `ecr`, `distilbert`.
+- **Crash tolerance.** Leases, heartbeats and fixed job names and paths let a
+  restarted agent adopt running jobs. A dead agent's experiment is re-queued
+  automatically, and results already posted are not lost. A seed lost to a node
+  fault is retried once on another node.
+- **Cluster stays closed.** Agents pull work, so adding a cluster needs no inbound
+  network access and no change in Azure.
+- **Easy deployment on a new cluster.** The agent, source and images are shipped as
+  versioned artifacts on `ghcr.io` (ORAS), so nothing is cloned on the cluster.
 
-1 config + looking for **how much its reported metrics changes with the seed**. It is where the training x inference seed matrix (with variance decomposition and best-of-k inflation attack) can be directly applied.
+**Limits and ideas**
 
-The seed matrix refers to the following example :
-    5 training seeds × 5 inference seeds = 5 trained models, 25 evaluations
+- The scheduler's actions are only partly visible. The `experiment_decisions` table
+  was dropped, so `stop_info` records the final decision and the per-batch "run"
+  decisions are lost. The original use case ("see the scheduler's actions") is
+  therefore only partly met. Restoring an append-only decisions table is the
+  smallest fix.
+- A batch is waited on as a whole, so one slow seed leaves the other GPUs idle
+  before the next decision. Rolling decisions would fix it at the price of harder
+  logic. Rolling decisions is liked: 
+  ```
+    decide → run seeds 1,2,3
+    seed 1 finishes → decide (with 1 result, 2 still running) → maybe launch seed 4 right away
+    seed 2 finishes → decide → ...
+  ```
+- Cluster quotas (for AI-Lab, 8 active jobs and 8 GPUs per user) bound the
+  parallelism, not the software.
+- Agent selection is by adapter and optional pinning only. There is no
+  load-aware routing between agents.
+- Not implemented: model-selection stability (several configurations, successive
+  halving, 19 trainings instead of 30 in the example) and early stopping inside a
+  training. The `on_epoch` hook exists in the adapter contract but nothing drives
+  it yet.
+- One API instance and a single Postgres, with no connection pooling.
+  Sufficient for a small number of agents, not designed beyond that.
 
-**Worth bearing in mind : training seed produces a checkpoint and inference seed only affects what happens when you evaluate that checkpoint, so 5 checkpoints 5 times each in this example (training axis is where we save cost while inference axis is cheap and can be run in full)**
+### Usability
 
+**Goal.** A researcher should be able to test the seed robustness of a model
+without knowing the infrastructure: describe an experiment, run it, read the
+results, export them.
 
-Things worth saying in your justification
-Immutability and snapshots make results auditable: spec by hash, the rule at the time, every attempt.
-The result blob keeps the system model-agnostic: a new adapter needs no schema change.
-Leases make a dead agent recoverable without an operator.
-Idempotent writes via the unique key make network retries safe.
-Pull-based agent means the cluster stays closed to inbound traffic.
+**Implemented**
 
+| Use case | Status |
+|---|---|
+| Upload a hyperparameter file | YAML upload auto-fills the form in the Runner tab |
+| Pick or remove metrics | form, restricted to the metrics the adapter declares valid (from its manifest) |
+| Test different models | choose an adapter and backbone; the API exposes manifests so the dashboard adapts |
+| Seed matrix | Results tab: train seeds × inference seeds for a chosen metric |
+| Statistics | scores per seed over all metrics, mean and standard deviation, stability verdict, and improvement over a user-supplied baseline with a confidence interval |
+| Export | figures and results exported as PDF |
+| Automatic check of the input | two levels: the schema (types, unknown keys, duplicate seeds) and the manifest (adapter, backbone, hyperparameter names, metrics). Errors come back as 422 before anything is queued |
 
+Other usability features:
 
-#### What is missing ? 
+- Live follow-up: experiment status, decisions and results are polled from the API.
+- Cancellation from the dashboard, for queued and running experiments.
+- A failed seed is a result with its stage and traceback, not a silent hole in the
+  matrix.
 
-[17:10, 09/12/2026] Cosmin: Tbh now thinking about it, it would be better if we were to have a tab where we display each seed and what kind of config it was trained on and store each seed in the db
-[17:10, 09/12/2026] Cosmin: We won't have time to do this probably
-[17:10, 09/12/2026] Cosmin: But we can mention it
-[17:10, 09/12/2026] Cosmin: Because right now when I look at a seed I don't know what adapter this used, what batch size it used, if it had masking enabled or not
-[17:11, 09/12/2026] Cosmin: But again, this is advanced stuff and we can mention it in the report
+**Statistical reading of the results**
 
-### Security 
-#### Various features improving security
+- The seed-spread versus lead-over-baseline graph was dropped, because the spread of
+  a few seeds is not a reliable uncertainty estimate. It is replaced by the per-seed
+  improvement over the baseline (new model − baseline), summarized by its mean, its
+  standard deviation and a confidence interval.
+- These numbers are descriptive. Statistical weight requires enough seeds: at least
+  5, ideally 20 to 30. The current manifests do not allow that for expensive models
+  (for example the ECR cap on seeds), so `stopping` and `resources` must be adapted
+  before a real study.
+- The stability verdict is the relative standard deviation of the per-seed scores
+  against a threshold. It measures spread, and does not shrink as seeds are added.
+  The architecture document asks for a bound on the uncertainty of the mean, which
+  is the natural next version of the rule.
+- The stopping rule belongs to the adapter. A user cannot change it per experiment
+  (a deliberate choice for now, to keep the rule fixed before any result is seen).
 
-- tokens for agents: 
+**Missing**
 
-- SIF supports security and integrity through the ability to cryptographically sign a container, creating a signature block within the SIF file which can guarantee immutability and provide accountability as to who signed it
+- A per-seed view: for each seed, the adapter, hyperparameters (batch size, masking
+  enabled or not, etc.) and configuration it was trained on, stored per seed in the
+  database. Today a seed can be read only through its experiment's spec.
+- Planned statistics from the proposal that are not in the dashboard [to confirm]:
+  variance decomposition (training versus inference seeds), rank stability,
+  best-of-k inflation.
+- No user accounts, so experiments are not separated per person.
+- Export is limited to PDF. There is no verifiable export bundle yet (see Security).
+- Cannot create its own metrics and adapters...
 
-prevent users from escalating privileges once they are inside of a container
+### Security
 
+**Goal.** Make reported results trustworthy and auditable: anyone should be able to
+check which configuration, code and image produced a number, and that nobody
+changed the record afterwards.
 
-#### Ledger and anchor 
+**Implemented**
 
-It is the tamper-evident logbook. Every run is written as an entry that contains the hash of the previous entry and a signature, so changing one entry breaks every later one. It also produces the signed bundles used for exports. It is a blockchain method.
+*Access and isolation*
 
-A ledger entry records the adapter name, the library version (model used), the git commit, and the container image digest, through the `fingerprint()` method of the adapter.
+- **Agent tokens.** Every agent call carries a bearer token, checked with a
+  constant-time comparison. An unregistered agent cannot lease work or post results.
+  **[complete the "TBD" bullet in your text, e.g. what happens to a revoked or
+  expired token]**
+- **No inbound access to the cluster.** The API can only be polled, never push.
+- **Lease ownership.** Every write by an agent is checked against the current lease
+  holder. A stalled "zombie" agent whose lease expired gets 409 and drops the
+  experiment, so two agents cannot corrupt one run.
+- **The agent does not trust the API.** It re-validates the spec, parses the
+  experiment id as a UUID, casts seeds to integers, writes the spec to a file
+  instead of a shell string, validates resource strings, and can restrict
+  `data_path` to an allowed root.
+- **Containers.** Jobs run in Singularity images, without root escalation inside
+  the container. SIF files can be cryptographically signed, which would give
+  immutability and accountability for the image **[say whether it is actually signed
+  them; if not, present it as a possibility]**.
 
-The database writer in `src/db/ledger.py` appends a SHA-256 hash-chained entry
-when a new experiment job result is saved. The job result and ledger entry share
-one database transaction; duplicate job submissions do not add another entry.
-Entries are not signed or externally anchored yet.
+*Auditability*
 
-Example of an ledger entry format
-```json
-{
-  "index": 7,
-  "type": "RUN",  //can be PREREGISTRATION (before any job start), RUN, ABORTED/FIALED, VERDICT
-  "experiment_id": "exp12",
-  "prev_hash": "sha256:9f2c...e1",
-  "timestamp": "2026-10-07T14:32:05Z",
+- **Content-addressed specs.** A spec is stored once, identified by the hash of its
+  canonical form, and never updated.
+- **Rule snapshot.** `stopping` and `resources` are copied into each experiment at
+  creation. A later manifest edit cannot change a running or past experiment, which
+  makes the stopping rule effectively pre-registered.
+- **Append-only results.** Job rows are never updated, retries are separate
+  attempts, and the unique key makes network retries idempotent.
+- **Provenance in every result.** The runner records the Slurm job id, node, code
+  commit, whether the code was modified (dirty flag), the image digest, the
+  adapter's fingerprint, the checkpoint hash and the split hash.
+- **Determinism check.** The same checkpoint and seed are evaluated twice. A
+  difference reveals hidden randomness, which is itself a finding about the model.
+- **Hash-chained ledger.** `src/db/ledger.py` appends a SHA-256 entry (previous hash,
+  payload, timestamp) when a job result is saved. The entry and the result are
+  written in one transaction, and a duplicate submission adds no entry. Altering a
+  past entry breaks every later hash.
 
-  "run": {
-    "job_id": "exp12-cfgA-seed3",
-    "config_hash": "sha256:41ab...c9",
-    "train_seed": 3,
-    "split_seed": 0,
-    "infer_seeds": [1, 2, 3, 4, 5],
-    "status": "completed"
-  },
+*Ledger and anchor*
 
-  "provenance": {
-    "adapter": "recsys",
-    "backbone": "BPR",
-    "library": "recbole==<version>",
-    "git_commit": "a1b2c3d",
-    "container_digest": "sha256:77de...02",
-    "dataset_hash": "sha256:ab12...f0",
-    "split_hash": "sha256:5c6d...a8",
-    "determinism_check": "passed"
-  },
+**Not implemented**
 
-  "results": {
-    "checkpoint_hash": "sha256:e3f4...19",
-    "metrics": {
-      "ndcg@10": [0.312, 0.311, 0.313, 0.312, 0.310],
-      "recall@10": [0.201, 0.200, 0.202, 0.201, 0.199]
-    }
-  },
-
-  "entry_hash": "sha256:c0de...5a",
-  "signature": { "alg": "ed25519", "key_id": "worker-03", "value": "base64..." }
-}
-```
-
-## Not implemented 
-### The 2nd study case of SeedGuard : Model-selection stability
-
-Several configs + question is **whether the config that looks best is actually the best** since "seed variation can change which parameter configuration looks best".
-
-In this scenario, the scheduler could have followed this kind of logic: 
-
-Suppose that we have 6 configs and 5 seeds, it's **30 trainings** that can take hours/days each.
-
-So, allocates more "effort" to the configs the most promising.
-Processus could look like (e.g 6 configs, 5 seeds) :
-- Train every config with only 2 seeds (=**12 trainings**)
-- look at the results, stop the 3 worst configs
-- add one more seed to the 3 remaining, (=**12+3=15 trainings in total**) evaluate and stop the worst one
-- add the 2 last seeds for both of the configs still active (**=15+4=19 trainings in total**)
-- Finally compare the resuts of the 2 configs across the 5 seeds and we get the best one
-
-And that **in 19 trainings instead of 30.**
-
-### early stopping but already mentioned
-
+- **Verifiable exports.** Exports carry no manifest of the ledger entries they were
+  computed from, and there is no verifier script.
+- **Dashboard-facing routes** have no authentication or user ownership. Only the
+  agent routes are protected.
+- Secrets are kept in environment variables and app settings. There is no rotation
+  mechanism.
