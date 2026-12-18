@@ -1,6 +1,6 @@
 # Architecture proposal
 
-## Disclaimer 
+## Disclaimer
 
 **This was the original draft of the project. Kept it for reference.**
 

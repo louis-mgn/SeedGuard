@@ -10,7 +10,8 @@ from __future__ import annotations
 
 import numpy as np
 
-# hardcoded split seed, since this stochastic source is not studied 
+
+# hardcoded split seed, since this stochastic source is not studied
 def split_rng():
     return np.random.default_rng(np.random.SeedSequence(67))
 

@@ -143,7 +143,7 @@ class ECRAdapter(Adapter):
     manifest = MANIFEST
 
     def _train(self, lib_cfg, spec, train_seed, split_seed, on_epoch):
-        # split_seed useless no ?? should be removed 
+        # split_seed useless no ?? should be removed
         # on_epoch is unused: train_rec.py does not call into SeedGuard callbacks.
         work = job_workdir(spec, train_seed)
         prepare_workdir(work)

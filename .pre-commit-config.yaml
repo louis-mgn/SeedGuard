@@ -1,3 +1,4 @@
+exclude: ^ledger-checkpoints/
 default_install_hook_types:
   - pre-commit
   - commit-msg

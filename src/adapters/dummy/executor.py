@@ -47,9 +47,7 @@ class DummyAdapter(Adapter):
         os.makedirs(ARTIFACT_DIR, exist_ok=True)
         path = os.path.join(ARTIFACT_DIR, f"{ckpt_hash}.npy")  # named by its hash
         np.save(path, w)
-        return TrainResult(
-            path, ckpt_hash, split_hash, spec, curve, stopped
-        )
+        return TrainResult(path, ckpt_hash, split_hash, spec, curve, stopped)
 
     def load(self, spec, checkpoint):
         path = ARTIFACT_DIR / checkpoint

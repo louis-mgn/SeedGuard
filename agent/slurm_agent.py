@@ -281,8 +281,8 @@ class SlurmAgent:
 
         def on_seed_done(seed: int, result: dict[str, Any]) -> None:
             # Persist each seed as soon as it finishes (not only at the end).
-            print(f'call on_seed_done : {result}')
-            #also add agent_id in the api request !! so that i can store it... 
+            print(f"call on_seed_done : {result}")
+            # also add agent_id in the api request !! so that i can store it...
             _ = self.api.request(
                 "POST",
                 f"/agent/experiments/{experiment_id}/jobs",
@@ -296,7 +296,7 @@ class SlurmAgent:
 
         def on_decision(decision: dict[str, Any]) -> None:
             # Audit trail for decide(); also a cheap point to notice cancel / lost lease.
-            # should remove input decision 
+            # should remove input decision
             if keeper.lost.is_set():
                 raise LeaseLost(experiment_id)
             if keeper.cancelled.is_set():
@@ -382,7 +382,7 @@ def main(argv: list[str] | None = None) -> int:
         "--backend",
         choices=("local", "slurm"),
         default="local",
-        help="local = runner subprocess; slurm = sbatch + singularity", 
+        help="local = runner subprocess; slurm = sbatch + singularity",
     )
     _ = parser.add_argument(
         "--image",

@@ -1,111 +1,111 @@
-# Design documentation 
+# Design documentation
 
-## Database schema 
-### Description 
+## Database schema
+### Description
 ![db_schema](/documentation/DB_schema_SEEDGUARD.png)
 Description of each table (what is stored, for what purpose...)
 
-*specs*:    
+*specs*:
 - spec_id (uuid): unique identifier generated
 - created_at (timestamptz): Timestamp of when the spec was registered in the database
 - adapter_name (text): Name of the adapter being used (e.g. dummy or ecr)
-- backbone_name (text): name of the specific model backbone used in the adpter (e.g. "linear" in dummy)  
-- raw_config (jsonb): the full raw specification stored as a JSON blob   
-- config_hash (text): a cryptographic hash of the configuration to uniquely identify and track this exact setup (computed from the raw file)  
+- backbone_name (text): name of the specific model backbone used in the adpter (e.g. "linear" in dummy)
+- raw_config (jsonb): the full raw specification stored as a JSON blob
+- config_hash (text): a cryptographic hash of the configuration to uniquely identify and track this exact setup (computed from the raw file)
 
-This table stores the high-level experiment configuration provided by the user via the YAML file/dashboard's form. The `adapter_name` and `backbone_name` are duplicated out of the JSON only so you can filter without parsing it. A spec is immutable and never updated, and it's a separate table because one spec can be run many times. A same config would create the same hash, so submitting the same config twice reuses one row. 
+This table stores the high-level experiment configuration provided by the user via the YAML file/dashboard's form. The `adapter_name` and `backbone_name` are duplicated out of the JSON only so you can filter without parsing it. A spec is immutable and never updated, and it's a separate table because one spec can be run many times. A same config would create the same hash, so submitting the same config twice reuses one row.
 
 *experiments*:
 - experiment_id (uuid): unique identifier generated
 - spec_id (uuid): FK, links an experiment to its specs
 - status (text): the same values as for the job. Can take the following values : "completed", "failed", "queued", "cancelled" and "running"
-- stopping (jsonb): the parameters for the scheduler (to decide when to stop the training), comes from the adapter 
-- resources (jsonb): the parameters of the cluster nodes, also comes from the adpter. Used by the backend/runner to maximize the resources usage 
-- cancel_requested (boolean): allow to differentiate between cancelled experiments initiated by the user or by an error of the system 
+- stopping (jsonb): the parameters for the scheduler (to decide when to stop the training), comes from the adapter
+- resources (jsonb): the parameters of the cluster nodes, also comes from the adpter. Used by the backend/runner to maximize the resources usage
+- cancel_requested (boolean): allow to differentiate between cancelled experiments initiated by the user or by an error of the system
 - lease_holder (text): agent id that is running the experiment "right now", set by the lease query. For instance, if agent A crashes, its leases expires (after heartbeat fails), agent B picks the experiment up. The real holder is B even though `target_agent` might have been A or NULL. This value stays when the experiment's status becomes "completed".
 - lease_expires_at (timestamptz): give the time until when the lease is valid, function heartbeat extends this period
-- stop_info (jsonb): never None, if there is no stopping activated then it will finish when all seeds are trained/evaluated and the reason will be `ran_all_listed_seeds`. 
+- stop_info (jsonb): never None, if there is no stopping activated then it will finish when all seeds are trained/evaluated and the reason will be `ran_all_listed_seeds`.
 - target_agent(text): FK, links an experiment to the agent that runned its jobs, IMPORTANT NUANCE: is where the user wants the experiment to run, it doesn't change. That's the difference if the `lease_holder`. For instance, target_agent is NULL for "run anywhere".
 - created_at (timestamptz): Timestamp of when the experiment was registered in the database
 - updated_at (timestamptz): Timestamp of when the experiment has a change of status, is the time of completion when the status of the experiment become "completed"
 
-This table represent an experiment, that is to say a run of a spec. It carries 3 kind of data: 
+This table represent an experiment, that is to say a run of a spec. It carries 3 kind of data:
 - **Lifecycle**: status, created_at, updated_at.
 - **Work-queue state**: lease_holder, lease_expires_at and cancel_requested. The lease is the crash-safety mechanism. If the agent dies, the lease expires and another lease call re-queues the experiment.
 - **A snapshot of the rules**: stopping and resources, copied from the manifest at creation. This is what makes the rule effectively pre-registered: editing a manifest later can't change a running or past experiment, and you can always say which rule produced a result. That's why these data are not stored in the *specs* table or a potential *adapters* table
 
 *experiment_jobs*:
-- id (uuid): unique identifier generated for this specific execution 
+- id (uuid): unique identifier generated for this specific execution
 - experiment_id (uuid): links this result back to its parent experiment in the *experiments* table. Reminder: inside 1 experiment, there may be several jobs (=training seeds). One job creates one checkpoint.
-- train_seed (int): the specific training seed used for this run 
+- train_seed (int): the specific training seed used for this run
 - attempt (int): part of the primary key so that if a job ended without a result file and the agent resubmitted it (with --exclude), a retried seed shows two entries (one failed, one succeeded).
 - status (text): execution status of the job, is basically an enum that has not been enforced. Can take the following values : "running", "completed", "failed", "queued", "cancelled"
 - result_blob (jsonb): flexible storage for evaluation metrics and results (the metrics chosen can vary)
 - created_at (timestamptz): timestamp of when the job result was recorded
 
-This table stores the output of individual training runs for specific training seeds. Inside `result_blob`, it also stores the evaluation of each infer seed for each training seed(=checkpoint). So, one row per finished training seed attempt. `result_blob` holds the runner's JSON unchanged, so the database never needs to know the adapter's metric names. That is what keeps it model-agnostic. Rows are append-only. 
+This table stores the output of individual training runs for specific training seeds. Inside `result_blob`, it also stores the evaluation of each infer seed for each training seed(=checkpoint). So, one row per finished training seed attempt. `result_blob` holds the runner's JSON unchanged, so the database never needs to know the adapter's metric names. That is what keeps it model-agnostic. Rows are append-only.
 
 *agents*:
 - agent_id (text): unique identifier for the agent that defaults to  user@hostname
 - adapters (jsonb): a list of adapters supported by this agent (got directly from cluster)
 - checkpoints (jsonb): list of the checkpoints (identifiers) stored on this cluster (cluster equivalent to agent, because one agent lives on one cluster)
-- last_seen_at (timestamptz): last time called 
+- last_seen_at (timestamptz): last time called
 - created_at (timestamptz): first time it's used (log purpose)
 
-This table helps implement the multi-agent routing system, allowing our system to be more scalable: multiple trainings and/or evaluation can be runned at the same time. It is a registry of connected agents. 
+This table helps implement the multi-agent routing system, allowing our system to be more scalable: multiple trainings and/or evaluation can be runned at the same time. It is a registry of connected agents.
 
 *ledger_entries*:
-- sequence_id (bigserial): strictly sequential (and auto-incremental), allows to know that for instance entry #5 must point to entry #4 via prev_hash. Exists for database performance, concurrency and canonical ordering purposes. For instance, concurrency wise, this database sequence acts as atomic gatekeeper, if two jobs or actions are run simultaneously.  
+- sequence_id (bigserial): strictly sequential (and auto-incremental), allows to know that for instance entry #5 must point to entry #4 via prev_hash. Exists for database performance, concurrency and canonical ordering purposes. For instance, concurrency wise, this database sequence acts as atomic gatekeeper, if two jobs or actions are run simultaneously.
 - entry_id (uuid): unique identifier for the ledger entry, useful for external API references if needed
 - timestamp (timestamptz): the exact time the ledger entry was appended
 - event_type (text): should behave as an enum, categorizes what happened, e.g "REGISTER_SPEC"... **TBD**
-- payload (jsonb): data snapshot being recorded, can be a copy of the spec ID, resukt status, etc 
-- prev_hash (text): cryptographic hash of the preceding row in the ledger (sequence_id - 1), makes the blockchain 
+- payload (jsonb): data snapshot being recorded, can be a copy of the spec ID, resukt status, etc
+- prev_hash (text): cryptographic hash of the preceding row in the ledger (sequence_id - 1), makes the blockchain
 - current_has (text): The cryptographic hash calculated from combining prev_hash + payload + timestamp. If anyone alters a past row in the database, this hash won't match anymore, instantly exposing the tampering
 
-This table is a ledger (= a digital record of all logs, each new row is linked to the previous one using cryptography, making past entries nearly impossible to change). Part of the security aspect of the project. 
-It's not directly linked to the rest of the schema for several reasons : 
-- immutability: entries are append-only, a foreign key constraint with cascade options could delete an entry and break the historical trail. 
-- ledger tracks all kind of events, some of them might not map to a row in an another table like `specs`   
+This table is a ledger (= a digital record of all logs, each new row is linked to the previous one using cryptography, making past entries nearly impossible to change). Part of the security aspect of the project.
+It's not directly linked to the rest of the schema for several reasons :
+- immutability: entries are append-only, a foreign key constraint with cascade options could delete an entry and break the historical trail.
+- ledger tracks all kind of events, some of them might not map to a row in an another table like `specs`
 However, it is still tied to the database via its payload (that should include the spec_id or config_hash)
 
 
-### Remarks 
+### Remarks
 
 Several normalization issues can be noticed :
-- 1NF (first normal form) requires that every column holds atomic (indivisible) values and that there are no repeating groups or arrays. Would have been fine if we treated the JSON documents as an opque immutable blob like for the `payload` in the *ledger_entries* table. However, we do need to parse and/or update partially the other ones. We justify that 
+- 1NF (first normal form) requires that every column holds atomic (indivisible) values and that there are no repeating groups or arrays. Would have been fine if we treated the JSON documents as an opque immutable blob like for the `payload` in the *ledger_entries* table. However, we do need to parse and/or update partially the other ones. We justify that
 - No 2NF violation, since all of our tables use single-column primary keys (*experiment_jobs* has a composite unique constraint but only one actual primary key that is the surrogate key `id`)
 - Concerning 3NF (2NF + no transitive dependencies, non-key columns should not depend on other non-key columns):
     - in *specs*, `adapter_name` and `backbone_name` depend on `raw_config` since they are extracted, duplicated from it for easier indexing, that's **denormalization** which would be acceptable in that case since rows from *specs* are append-only.
-    - in *experiments*, some attributes only apply when `status='running'` or `'completed'`. In pure 3NF designs, state-dependent attributes that are NULL for most of a row's lifecycle are often separated. However keeping them together here is standard practice for job queues. 
+    - in *experiments*, some attributes only apply when `status='running'` or `'completed'`. In pure 3NF designs, state-dependent attributes that are NULL for most of a row's lifecycle are often separated. However keeping them together here is standard practice for job queues.
     - in *ledger_entries*, storing a computed hash, derived from other attributes (case of `current_hash`), is a a technical 3NF violation, but necessary for a hash-chained ledger
 
 
-But we have to consider that the schema evolved several times and the current (and final) version is the result of a trade-off between a functional database and backend, and the time limitation that prevented us from doing huge refactoring. 
-We could have implemented an adapter table, with an id, its name, its supported backbone models name, the stopping rule and resources but it would have meant that modifying the stopping and resources parameters at any point would break the historical continuity.    
-We had an `experiment_decisions` table implemented but we chose to drop it in order to simplify a bit the system. Indeed we were already storing stop_info in `experiments` table, but it was not completely a duplication of data since we are now losing the logs of when there is no stopping (=the decision was to run).  
+But we have to consider that the schema evolved several times and the current (and final) version is the result of a trade-off between a functional database and backend, and the time limitation that prevented us from doing huge refactoring.
+We could have implemented an adapter table, with an id, its name, its supported backbone models name, the stopping rule and resources but it would have meant that modifying the stopping and resources parameters at any point would break the historical continuity.
+We had an `experiment_decisions` table implemented but we chose to drop it in order to simplify a bit the system. Indeed we were already storing stop_info in `experiments` table, but it was not completely a duplication of data since we are now losing the logs of when there is no stopping (=the decision was to run).\
 Finally, we chose to use the jsonb type since most of the stored data under this type has several formats possible. And yet, it's worth bearing in mind that we could have normalized `resources`, `stopping`, `stop_info` (inside *experiments*) and `adapters`, `checkpoints` (inside *agents*).
 
 ---
 ---
 ---
-## Azure 
+## Azure
 
-Azure is a cloud service. In our project, we use it to host the backend and the database. There is already a description of it in the report. 
+Azure is a cloud service. In our project, we use it to host the backend and the database. There is already a description of it in the report.
 
-## Key components 
-### Agent 
+## Key components
+### Agent
 
 **Beware** : this is not an AI agent, in our case it means : "autonomous background daemon that acts as a bridge between the SeedGuard web platform and the SLURM cluster".
 
 A **daemon** is a background program that runs automatically without direct user control.
 
-It lives on the login node of the AI-LAB cluster. Once started (also thanks to `watch.sh` running alongside it), it runs continuously in the background, periodically polling the SeedGuard API for queued jobs and automatically restarting itself if it crashes. The agent can only poll from the API, meaning that the backend on Azure can not push anything on the cluster. One agent leases whole experiments, runs the stopping loop, and submits Slurm jobs. Note that the agent does not train the model itself, it does not import adapters. 
+It lives on the login node of the AI-LAB cluster. Once started (also thanks to `watch.sh` running alongside it), it runs continuously in the background, periodically polling the SeedGuard API for queued jobs and automatically restarting itself if it crashes. The agent can only poll from the API, meaning that the backend on Azure can not push anything on the cluster. One agent leases whole experiments, runs the stopping loop, and submits Slurm jobs. Note that the agent does not train the model itself, it does not import adapters.
 
 *The following UML sequence diagram gives a simplified version of the workflow to report on the communicationn channels of the agent*
 ![simplified_agent_interaction](./agent_simplified_sequence_uml.png)
 
-We can recap how the agent communicates with the following table: 
+We can recap how the agent communicates with the following table:
 
 | # | Channel | Who → whom | What |
 |---|---------|------------|------|
@@ -113,7 +113,7 @@ We can recap how the agent communicates with the following table:
 | 2 | **Slurm CLI** | Agent → Slurm | `sbatch` / `sacct` / `scancel` — never from Azure |
 | 3 | **Shared FS** | Agent ↔ Runner | runner writes `seedN.json` |
 
-We have several agents, one per group member's cluster. They all have the same functioning, it means that the system SeedGuard is able to run simultaneously several experiments. For the training mode, any available agent can be selected. However, for the evaluation mode the agent selection is filtered by the adapter. Indeed, some agent may have never trained a specific model, thus do not have checkpoints for this said model.   
+We have several agents, one per group member's cluster. They all have the same functioning, it means that the system SeedGuard is able to run simultaneously several experiments. For the training mode, any available agent can be selected. However, for the evaluation mode the agent selection is filtered by the adapter. Indeed, some agent may have never trained a specific model, thus do not have checkpoints for this said model.
 
 **What the agent does, in order (functions with waterfall effect in `experiment.py`, `slurm.py`, `decide.py`)**
 - Lease one queued experiment from the API (Bearer token). If none, sleep and retry.
@@ -144,12 +144,12 @@ It waits for that process and reads the JSON. A cancel check can raise `Experime
 - Cancel a running one: the API sets cancel_requested. The next heartbeat sets a flag. The Slurm backend scancels the jobs it still has pending and the agent completes the experiment as cancelled.
 - Claiming initial lease: The lease query sets `lease_holder = 'ailab-login-1'` and `lease_expires_at = now() + 5 minutes`, and flips status to running.
 - Heartbeat: Every ~60s the agent calls heartbeat, which pushes `lease_expires_at` forward (+ 15 min). The `WHERE lease_holder = <me>` condition means only the owner can renew.
-- Agent dies, heartbeats stop, but the lease is still valid: those Slurm jobs keep running. On restart, fixed paths (jobs/seedN.json, job name sg-<exp>-seedN) let the same agent adopt them and resume. 
+- Agent dies, heartbeats stop, but the lease is still valid: those Slurm jobs keep running. On restart, fixed paths (jobs/seedN.json, job name sg-<exp>-seedN) let the same agent adopt them and resume.
 - If the lease expires (`lease_expires_at` passes, so after 15min): the next lease call (sees `status = 'running' AND lease_expires_at < now()`) requeues the experiment. A heartbeat that gets 409 makes this agent stop without completing and without cancelling Slurm, so the next holder can adopt the jobs. Already-posted results come back inside the lease and count toward decide().
 
 This create what we can call a **protection against a zombie agent**: suppose agent A stalls (network cut), its lease expires, and agent B takes over. When A wakes up and tries to post a result or heartbeat, the API checks lease_holder = 'A', finds it is now B, and answers 409 "lease lost". A then drops the experiment instead of two agents corrupting the same run. That check is the `_owns` function and the `WHERE lease_holder = ...` clauses in the code.
 
-File-wise, we have: 
+File-wise, we have:
 
 | File | Role |
 |------|------|
@@ -163,7 +163,7 @@ File-wise, we have:
 
 ### Adapters
 
-The precise description of the backbone models (linear regression in `/dummy`, ECR in `/ecr` and distliBERT inside `/distilbert`) used is in the report. Here is only the overview of how this entity works. 
+The precise description of the backbone models (linear regression in `/dummy`, ECR in `/ecr` and distliBERT inside `/distilbert`) used is in the report. Here is only the overview of how this entity works.
 
 An adapter translates between SeedGuard and one model family. SeedGuard never calls a model directly: for each training seed, the agent generates a Slurm batch script and submits it. On the GPU node, that script **starts the adapter's container image** (singularity exec) and runs the same command for every adapter (model-agnostic property): `python -m runner.run <spec> --train-seed <N> --out <result.json>`. The runner loads the adapter named in the spec, calls train, evaluate and fingerprint, and writes the result file, which the agent reads back. Supporting a new model family therefore changes only the image and the adapter, not the agent, the API or the scheduler.
 
@@ -285,17 +285,17 @@ Seeds are taken in the order of the user's list.
 
 The **early stopping** has not been implemented by lack of time (though the callback `on_epoch` in the adapters was for this purpose). We would have used a patience counter (= a number that tracks how many epochs in a row the model has failed to improve) based on whether a monitored metric (probably validation loss) improves.
 
-On each epoch: 
+On each epoch:
 - track the best validation loss seen so far (best_val_loss).
-- if the new validation loss is lower than best_val_loss (optionally by at least a small threshold called min_delta), 
+- if the new validation loss is lower than best_val_loss (optionally by at least a small threshold called min_delta),
     - update best_val_loss, save the model weights, and reset the counter to 0.
     - if it doesn't improve, add 1 to the counter.
 
 Once the counter hits the patience value (for example, 5 epochs in a row with no improvement), training stops and we restore the best saved weights.
 
-### Runner 
+### Runner
 
-The runner (`runner/run.py`) executes **one job: one training seed and all of its inference seeds**. In the use case with AI-Lab, it runs in the container on the node, using code mounted from the shared filesystem. It is started by the Slurm script the agent generates. 
+The runner (`runner/run.py`) executes **one job: one training seed and all of its inference seeds**. In the use case with AI-Lab, it runs in the container on the node, using code mounted from the shared filesystem. It is started by the Slurm script the agent generates.
 
 The runner:
 
@@ -314,7 +314,7 @@ A crash never propagates: the runner catches it and writes a result with `status
 
 The runner is the same for every adapter. Communication is only through files: the spec comes in, the result JSON goes out.
 
-### Backend 
+### Backend
 
 Already partly mentioned in the agent. The backend is built by the agent, that is itself backend-agnostic, since it receives a generic job request from the SeedGuard Azure API (e.g., run adapter ecr in train or eval mode) and hands that job to a configured backend via `--backend <name>`.
 
@@ -341,7 +341,7 @@ Every experiment writes to deterministic paths (`workdir/jobs/seedN.*`, where `s
     - If `seedN.json` exists, it is treated as the source of truth (even if SLURM reported FAILED).- If `seedN.json` is missing and retries remain (`max_retries=1`), it automatically resubmits the seed with `--exclude=<bad_node>` to avoid retrying on a faulty compute node.
     - Otherwise, it marks the seed as `failed` and points to `seedN.log`.
 
-### API 
+### API
 
 It is only one API that we refactored into 2 files: one dashboard-facing and the other agent-facing so that the codebase is easier to understand.
 
@@ -352,7 +352,7 @@ It is only one API that we refactored into 2 files: one dashboard-facing and the
 | `GET /adapters` | List adapter identifiers available in the project |
 | `GET /adapters/{name}` | Return the manifest describing an adapter |
 | `GET /adapters/{name}/checkpoints` | List of checkpoints an ``evaluate`` run can list: one agent's, or every online one's. |
-| `GET /agents` | List agent identifiers available in the project | 
+| `GET /agents` | List agent identifiers available in the project |
 | `POST /experiments` | **New:** spec + stopping → validate via **manifest** → `queued` → **202** `{experiment_id}` |
 | `GET /experiments`, `GET /experiments/{id}` | Return Status, decisions, results, stability |
 | `POST /experiments/{id}/cancel` | Cancel flag for agent heartbeat |
@@ -366,17 +366,17 @@ It is only one API that we refactored into 2 files: one dashboard-facing and the
 | `POST /agent/experiments/{id}/jobs` | Store one train-seed result JSON (idempotent on experiment/seed/attempt) |
 | `POST /agent/experiments/{id}/complete` | Final status + reason |
 
-### Dashboard 
+### Dashboard
 
-There are 2 tabs (more detailed in actual report): 
-- Runner: can upload a YAML file that would auto-fill the form. The form gives the specs needed to run an experiment. 
+There are 2 tabs (more detailed in actual report):
+- Runner: can upload a YAML file that would auto-fill the form. The form gives the specs needed to run an experiment.
 
-- Results: lists experiments, can select one. It shows the seed matrix for a given metric, the seed scores over all metrics and a graph of the Lead vs seed spread. The results can be exported in pdf file. 
+- Results: lists experiments, can select one. It shows the seed matrix for a given metric, the seed scores over all metrics and a graph of the Lead vs seed spread. The results can be exported in pdf file.
 
-#### About analysis 
+#### About analysis
 
 Spread = Best score - Worst score
-Lead = Our score - Baseline score 
+Lead = Our score - Baseline score
 
 The user is supposed to fill in the baseline scores.
 
@@ -385,7 +385,7 @@ So the **seed spread** measures the difference between the best and worst result
 
 Comparing Lead vs spread is asking *Is my improvement large compared with the randomness in my experiments?*
 
-It can tell us different things: 
+It can tell us different things:
 - Scenario A: Lead is much larger than spread => Strong improvement signal, is encouraging evidence that the improvement is meaningful
 - Scenario B: Lead is similar to spread => Uncertain, the improvement could potentially be explained by normal training variability.
 - Scenario C: Lead is smaller than spread => claimed improvement is smaller than the variation observed across seeds. It is difficult to confidently distinguish the improvement from randomness.
@@ -399,7 +399,7 @@ Note that the spread is not enough to conclude statistically anything, a ratio l
 1. Is my model performing better than the baseline?
 2. Is the improvement large compared with the variability across seeds?
 
-Instead of measuring the variability of the new model alone, we measure the improvement over the baseline for each seed is a better take. So computing the improvement for each seed (New model - baseline), then calculate mean improvement, the std and confidence interval. It has been implemented (some additional columns in a table + a graph of confidence interval for each metric). 
+Instead of measuring the variability of the new model alone, we measure the improvement over the baseline for each seed is a better take. So computing the improvement for each seed (New model - baseline), then calculate mean improvement, the std and confidence interval. It has been implemented (some additional columns in a table + a graph of confidence interval for each metric).
 
 **We should compare at least 5 seeds to have some statistical significance. Best scenario would be 20-30. For that, we need to modify resources and stopping info in the manifests!**
 
@@ -407,15 +407,15 @@ Instead of measuring the variability of the new model alone, we measure the impr
 ---
 ---
 
-## AI-Lab & Singularity 
+## AI-Lab & Singularity
 ### Singularity
 
 Singularity is a container platform. We build containers using Singularity from definition file (`.def`), and then run them on AI-LAB, the university clusters.
-AS already mentionned in the report, we use it so that it's scalable (software portable and reproducible). 
+AS already mentionned in the report, we use it so that it's scalable (software portable and reproducible).
 
-Since we use multiple agents, we need reproducible, verifiable and production-quality containers. That's why we are building SIF files (images) from Singularity definition files. 
+Since we use multiple agents, we need reproducible, verifiable and production-quality containers. That's why we are building SIF files (images) from Singularity definition files.
 
-Several entities are coded inside images: 
+Several entities are coded inside images:
 - the adapters (dummy, ecr...)
 
 As described in the Security part, Singularity also contributes to make our system more secure.
@@ -428,7 +428,7 @@ AI-LAB is a high-performance computing platform designed specifically for studen
 - Processing large datasets
 - Conducting research simulations
 
-There is a front-end (login) node (`ailab-fe01`). It is used to download files, edit scripts, and run lightweight background managers. There are also compute nodes (with GPU)(`ailab-l4-*`). **The agent is running continously on the login node**. It polls the SeedGuard backend for experiments, and whenever a training or evaluation job arrives, the agent automatically submits a SLURM job (sbatch) to run the heavy work on a compute node 
+There is a front-end (login) node (`ailab-fe01`). It is used to download files, edit scripts, and run lightweight background managers. There are also compute nodes (with GPU)(`ailab-l4-*`). **The agent is running continously on the login node**. It polls the SeedGuard backend for experiments, and whenever a training or evaluation job arrives, the agent automatically submits a SLURM job (sbatch) to run the heavy work on a compute node
 
 Slurm is a job scheduling system that:
 - Manages resources: Allocates CPUs, GPUs, and memory to your jobs
@@ -441,7 +441,7 @@ AI-LAB offers two methods for running jobs:
 
 ---
 
-**Workflow inside the cluster**: the agent receives a training or evaluation job from SeedGuard API, it looks up the corresponding image path (pulled beforehand). Then the agent generates and submits a SLURM batch Script (through the backend that the agent just built) to the compute queue. SLURM allocates a compte node with GPU, the job starts the container so the code runs inside container's environment while saving checkpoints back in a Ceph storage mounted on the cluster. 
+**Workflow inside the cluster**: the agent receives a training or evaluation job from SeedGuard API, it looks up the corresponding image path (pulled beforehand). Then the agent generates and submits a SLURM batch Script (through the backend that the agent just built) to the compute queue. SLURM allocates a compte node with GPU, the job starts the container so the code runs inside container's environment while saving checkpoints back in a Ceph storage mounted on the cluster.
 
 ---
 
@@ -449,11 +449,11 @@ Ceph is a free, open-source software-defined storage platform that combines obje
 
 #### A quick word about the setup (=what lives on the cluster)
 
-We use GitHub Container Registry (ghcr.io), coupled with ORAS (OCI Registry As Storage) that treats GHCR like a general-purpose artifact server. It allows us to push and pull arbitrary files like `.sif` container files, `.tar.gz` archives... instead of standard Docker layers. 
+We use GitHub Container Registry (ghcr.io), coupled with ORAS (OCI Registry As Storage) that treats GHCR like a general-purpose artifact server. It allows us to push and pull arbitrary files like `.sif` container files, `.tar.gz` archives... instead of standard Docker layers.
 
-This replaces the necessity to clone our repo on the cluster (that is not good practice). Instead, we package agent script, training source code, and pre-built container (`.sif` files) into versioned OCI artifacts on `ghcr.io`. Since the GHCR packages are private, `oras login` uses our GitHub Personal Access Token to authenticate and pull them directly onto the cluster. 
+This replaces the necessity to clone our repo on the cluster (that is not good practice). Instead, we package agent script, training source code, and pre-built container (`.sif` files) into versioned OCI artifacts on `ghcr.io`. Since the GHCR packages are private, `oras login` uses our GitHub Personal Access Token to authenticate and pull them directly onto the cluster.
 
-With this setup, we are able to pull in `$HOME/agent-bundle` all the files, scripts of the repo that the agent needs to call, without having to clone the repo on the cluster. 
+With this setup, we are able to pull in `$HOME/agent-bundle` all the files, scripts of the repo that the agent needs to call, without having to clone the repo on the cluster.
 
 
 ---
@@ -470,8 +470,8 @@ The whole point of this system is to be **model-agnostic**: it can works with an
 | Azure |	FastAPI + Postgres |	Queue, lease, heartbeat, store results. Does not train. |
 | Login node | python -m agent.slurm_agent --backend slurm |	Leases work, calls decide(), submits and watches Slurm jobs, posts JSON. |
 | Compute node |	sbatch → singularity exec → python -m runner.run |	One train seed, all inference seeds, one seedN.json. |
-  
-      
+
+
 The table directly above is a recap of the following paragraphs.
 ### Frontend
 #### Dashboard
@@ -479,28 +479,28 @@ The table directly above is a recap of the following paragraphs.
 It runs on Streamlit Community Cloud. It contains no logic and no secrets that matter. It talks only to the API over HTTPS: upload YAML, fill-in form, list experiments, poll for status, draw charts from data from GET /experiments/{id}. If the dashboard host is down, nothing else is affected.
 
 
-### Backend 
-#### API + Postgres (Azure) 
+### Backend
+#### API + Postgres (Azure)
 
 Stateless HTTP service plus the database. It validates specs (importing only manifests, never executors), stores everything, and holds the lease state. It never contacts the cluster. Its only knowledge of the cluster is what agents post.
 
-#### Agent (cluster login node) 
+#### Agent (cluster login node)
 
 The only component that straddles both worlds. It needs outbound HTTPS to Azure, and local access to Slurm and the shared filesystem. It runs the stopping loop (decide), writes the spec file, submits jobs, polls sacct, reads result files, and posts them (by building the backend notably). It holds almost no state; on restart it rebuilds from the API's finished list, files on disk and Slurm job names. The agent pulls work, decides how many seeds to run, and launches one containerized SeedGuard runner job per seed — adapters never talk to Slurm or Azure.
 
-#### Slurm and GPU nodes 
+#### Slurm and GPU nodes
 
 Slurm is the cluster's own scheduler, not run by us. For each seed it starts `singularity exec ... python -m runner.run`. Inside the container: the runner loads the adapter named in the spec, which runs ECR as a subprocess, computes metrics and writes one JSON file. The node never contacts Azure or the agent.
 
-#### Shared filesystem 
+#### Shared filesystem
 
 The only channel between agent and node: spec.yaml in, seedN.json out, plus logs and checkpoints.
 
-  
+
 **What lives where, by data type:**
 
 | Data	             | Where     |
-| :----------------- | :-------- | 
+| :----------------- | :-------- |
 |Specs, experiments, results, decisions, ledger |	Postgres on Azure |
 |Spec file for a run, result JSON, logs |	Shared filesystem on the cluster |
 |Checkpoints (large)	| Shared filesystem on the cluster, referenced by hash |
@@ -517,8 +517,8 @@ The only channel between agent and node: spec.yaml in, seedN.json out, plus logs
 ---
 ---
 ---
-## Workflow 
-### Life cycle of an experiment 
+## Workflow
+### Life cycle of an experiment
 
 UML state machine diagram: statuses for an experiment
 
@@ -527,7 +527,7 @@ UML state machine diagram: statuses for an experiment
 
 
 ### One flow, end to end
-1. Upload a YAML in Streamlit and/or fill in the form. 
+1. Upload a YAML in Streamlit and/or fill in the form.
 2. It parses it and calls POST /experiments.
 3. The API validates (spec, then manifest), inserts the specs row (or reuses the hash) and an experiments row with the manifest's rule and resources, status queued.
 4. The agent's next lease call (every ~30 s) claims it with a locking query and gets the spec, rule, resources and any finished seeds. Status becomes running.
@@ -539,7 +539,7 @@ UML state machine diagram: statuses for an experiment
 10. Streamlit, polling GET /experiments/{id}, shows the seed matrix and stability, as well as other stats, and you can read the decisions that explain why it stopped.
 
 
-/!\ Some workflow explanations are dispersed in the document for very specific parts. Especially in the paragraphs AI-Lab and Basckend, that explain what happens between steps 4 and 5. /!\ 
+/!\ Some workflow explanations are dispersed in the document for very specific parts. Especially in the paragraphs AI-Lab and Basckend, that explain what happens between steps 4 and 5. /!\
 
 ## File map (quick jump)
 
@@ -607,7 +607,7 @@ families, without changing the core system. Make the scheduler's actions visible
   smallest fix.
 - A batch is waited on as a whole, so one slow seed leaves the other GPUs idle
   before the next decision. Rolling decisions would fix it at the price of harder
-  logic. Rolling decisions is liked: 
+  logic. Rolling decisions is liked:
   ```
     decide → run seeds 1,2,3
     seed 1 finishes → decide (with 1 result, 2 still running) → maybe launch seed 4 right away
