@@ -50,21 +50,22 @@ def agent_picker(adapter: str, mode: str) -> str | None:
         st.error(str(error))
         st.stop()
 
-    supported = [a for a in agents if adapter in (a["adapters"] or [adapter])]
-    usable = [
-        a["agent_id"]
+    capable = [
+        a
         for a in agents
-        if a["online"]
-        and adapter in (a["adapters"] or [adapter])
+        if adapter in (a["adapters"] or [adapter])
         and (mode != "evaluate" or (a.get("checkpoints") or {}).get(adapter))
     ]
+    usable = [a["agent_id"] for a in capable if a["online"]]
     if not usable:
         st.warning("No agent is online, so nothing can run yet.")
 
     options = list(usable) if mode == "evaluate" else [ANY_AGENT] + usable
 
+    # An agent that is busy with a job stops reporting for a while. Keep it selected (marked
+    # offline) instead of silently switching to another agent and losing its checkpoints.
     chosen = st.session_state.get("agent_id")
-    if chosen not in options and chosen in [a["agent_id"] for a in supported]:
+    if chosen not in options and chosen in [a["agent_id"] for a in capable]:
         options.append(chosen)
     elif chosen not in options:
         st.session_state.pop("agent_id", None)
