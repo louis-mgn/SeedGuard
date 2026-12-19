@@ -94,7 +94,7 @@ def create_experiment(spec: Spec, agent_id: str | None = None) -> dict[str, Any]
             created = experiments.create_experiment(
                 connection,
                 spec.model_dump(exclude_unset=True),
-                stopping=manifest.stopping,
+                stopping=manifest.stopping if spec.mode == "train" else None,
                 resources=manifest.resources,
                 target_agent=agent_id,
             )
