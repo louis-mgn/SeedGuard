@@ -158,14 +158,16 @@ def config_form() -> dict:
             placeholder="0",
         )
 
-        st.markdown("**Hyperparameters** (empty = adapter default)")
-        values["hyperparameters"] = {}
-        allowed = manifest["backbones"][values["backbone"]]["allowed_params"]
+        if values["mode"]=="train":
+            st.markdown("**Hyperparameters** (empty = adapter default)")
+            values["hyperparameters"] = {}
+            allowed = manifest["backbones"][values["backbone"]]["allowed_params"]
 
-        for column, name in zip(st.columns(3) * len(allowed), allowed):
-            values["hyperparameters"][name] = column.text_input(
-                name, key="hp_" + name, placeholder=f"default ({allowed[name]})"
-            )
+            for column, name in zip(st.columns(3) * len(allowed), allowed):
+                values["hyperparameters"][name] = column.text_input(
+                    name, key="hp_" + name, placeholder=f"default ({allowed[name]})"
+                )
+
     return values
 
 
