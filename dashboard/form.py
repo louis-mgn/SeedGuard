@@ -158,7 +158,7 @@ def config_form() -> dict:
             placeholder="0",
         )
 
-        if values["mode"]=="train":
+        if values["mode"] == "train":
             st.markdown("**Hyperparameters** (empty = adapter default)")
             values["hyperparameters"] = {}
             allowed = manifest["backbones"][values["backbone"]]["allowed_params"]
