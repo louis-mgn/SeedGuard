@@ -173,11 +173,13 @@ def config_form() -> dict:
 
 # Builds the config object from the form
 def build_config(values: dict) -> dict:
-    hyperparameters = {
-        name: json.loads(text)
-        for name, text in values["hyperparameters"].items()
-        if text.strip()
-    }
+    hyperparameters = {}
+    if values["mode"] == "train":
+        hyperparameters = {
+            name: json.loads(text)
+            for name, text in values["hyperparameters"].items()
+            if text.strip()
+        }
 
     # An empty infer box means seed 0
     seeds = {"infer": json.loads(f"[{values['infer_seeds'].strip() or 0}]")}
