@@ -46,4 +46,11 @@ MANIFEST = Manifest(
         "batch_size": 1,
         "stability_threshold": 0.05,
     },
+    evaluation_params=(
+        "eval_batch_size",
+        "max_length",
+        "n_eval",
+        "mc_dropout",
+        "mc_passes",
+    ),
 )

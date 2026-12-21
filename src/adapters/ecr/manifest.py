@@ -41,4 +41,5 @@ MANIFEST = Manifest(
         "batch_size": 3,
         "stability_threshold": 0.05,
     },
+    evaluation_params=("context_mask",),
 )
