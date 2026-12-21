@@ -62,4 +62,9 @@ def prepare_workdir(work: Path, *, ecr_src: Path | None = None) -> Path:
 
 def job_workdir(spec: Spec, train_seed: int, *, job_tag: str | None = None) -> Path:
     tag = job_tag or os.environ.get("SLURM_JOB_ID") or "local"
-    return ECR_RUNS / f"{train_config_hash(spec)}_seed{train_seed}_{tag}"
+    checkpoint_id = (
+        f"checkpoint_{spec.checkpoint_name}_{train_seed}"
+        if spec.checkpoint_name
+        else f"{train_config_hash(spec)}_seed{train_seed}"
+    )
+    return ECR_RUNS / f"{checkpoint_id}_{tag}"

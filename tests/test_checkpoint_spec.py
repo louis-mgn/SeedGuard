@@ -32,6 +32,41 @@ class CheckpointSpecTests(unittest.TestCase):
         with self.assertRaises(ValidationError):
             Spec.model_validate({**BASE, "mode": "evaluate", "checkpoints": ["a.npy"]})
 
+    def test_checkpoint_name_is_a_safe_training_only_slug(self):
+        named = Spec.model_validate({**BASE, "checkpoint_name": "sentiment_v2"})
+        self.assertEqual(named.checkpoint_name, "sentiment_v2")
+        for invalid_name in ("../escape", "has spaces", ""):
+            with self.subTest(invalid_name=invalid_name):
+                with self.assertRaises(ValidationError):
+                    Spec.model_validate({**BASE, "checkpoint_name": invalid_name})
+        with self.assertRaises(ValidationError):
+            Spec.model_validate(
+                {
+                    **BASE,
+                    "mode": "evaluate",
+                    "checkpoints": ["a.npy"],
+                    "checkpoint_name": "sentiment",
+                    "seeds": {"infer": [1]},
+                }
+            )
+
+    def test_named_dummy_checkpoint_includes_its_training_seed(self):
+        from unittest.mock import patch
+
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            with patch(
+                "src.adapters.dummy.executor.ARTIFACT_DIR",
+                Path(temporary_directory),
+            ):
+                spec = Spec.model_validate({**BASE, "checkpoint_name": "sentiment"})
+                trained = DummyAdapter().train(spec, 7, 0)
+                self.assertEqual(
+                    Path(trained.checkpoint_path).name,
+                    "checkpoint_sentiment_7.npy",
+                )
+                loaded = DummyAdapter().load(spec, "checkpoint_sentiment_7.npy")
+                self.assertEqual(loaded.checkpoint_hash, trained.checkpoint_hash)
+
     def test_evaluate_spans_the_checkpoints_as_a_train_axis(self):
         adapter = DummyAdapter()
         names = []

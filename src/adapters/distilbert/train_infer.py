@@ -291,10 +291,16 @@ def train(
         tokenizer.save_pretrained(model_dir)
 
         checkpoint_hash = _checkpoint_hash(model_dir)
-        checkpoint_dir = checkpoint_root / checkpoint_hash
+        checkpoint_id = (
+            f"checkpoint_{spec['checkpoint_name']}_{train_seed}"
+            if spec.get("checkpoint_name")
+            else checkpoint_hash
+        )
+        checkpoint_dir = checkpoint_root / checkpoint_id
         checkpoint_path = checkpoint_dir / "model"
         metadata = {
             "checkpoint_hash": checkpoint_hash,
+            "checkpoint_name": spec.get("checkpoint_name"),
             "split_hash": split_hash,
             "train_seed": train_seed,
             "split_seed": split_seed,
@@ -303,6 +309,17 @@ def train(
         _write_json(model_dir / "seedguard.json", metadata)
 
         if checkpoint_path.exists():
+            existing_metadata_path = checkpoint_path / "seedguard.json"
+            existing_metadata = (
+                json.loads(existing_metadata_path.read_text(encoding="utf-8"))
+                if existing_metadata_path.is_file()
+                else {}
+            )
+            if existing_metadata.get("checkpoint_hash") != checkpoint_hash:
+                raise RuntimeError(
+                    f"checkpoint name {checkpoint_id!r} already identifies "
+                    "different model weights"
+                )
             shutil.rmtree(temporary_root)
         else:
             checkpoint_dir.mkdir(parents=True, exist_ok=True)

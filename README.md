@@ -79,6 +79,11 @@ API docs: http://127.0.0.1:8000/docs · Dashboard: http://localhost:8501
 3. Pick the metrics and click **Run experiment**. The agent (terminal 2) must be running or status stays `queued`.
 4. Open **Results**, pick the experiment, click **Refresh** if needed.
 
+For training runs, the optional **Checkpoint name** field creates readable
+checkpoint IDs such as `checkpoint_sentiment_7` for train seed `7`. Leave it
+blank to keep the default content-hash IDs. The content hash remains recorded
+for integrity and duplicate-model detection.
+
 Full architecture and lab notes: [documentation/option2-guide.md](documentation/option2-guide.md).
 
 ### Ledger signing and timestamp checkpoints

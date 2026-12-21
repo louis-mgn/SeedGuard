@@ -34,6 +34,12 @@ class Spec(BaseModel):
     backbone: str
     dataset: str
     mode: Literal["train", "evaluate"] = "train"
+    checkpoint_name: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=64,
+        pattern=r"^[A-Za-z0-9][A-Za-z0-9_-]*$",
+    )
     checkpoints: list[str] = Field(default_factory=list)
     hyperparameters: dict[str, bool | int | float] = Field(default_factory=dict)
     seeds: Seeds
@@ -46,6 +52,8 @@ class Spec(BaseModel):
                 raise ValueError("mode 'evaluate' needs at least one checkpoint")
             if self.seeds.train:
                 raise ValueError("mode 'evaluate' trains nothing: drop seeds.train")
+            if self.checkpoint_name is not None:
+                raise ValueError("checkpoint_name is only valid in mode 'train'")
         else:
             if self.checkpoints:
                 raise ValueError("mode 'train' produces its own checkpoints")
