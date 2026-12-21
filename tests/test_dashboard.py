@@ -114,6 +114,13 @@ def open_form():
 
 
 class AgentPickerTests(unittest.TestCase):
+    def test_training_checkpoint_name_is_included_in_the_config(self):
+        at = open_form()
+        at.text_input(key="checkpoint_name").set_value("sentiment").run()
+        self.assertEqual(
+            at.session_state["built_config"]["checkpoint_name"], "sentiment"
+        )
+
     def test_evaluate_only_offers_agents_that_have_checkpoints(self):
         at = open_form()
         at.selectbox(key="mode").select("evaluate").run()

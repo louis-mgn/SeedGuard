@@ -24,6 +24,7 @@ def fill_from_yaml(text: str) -> None:
         "adapter": config.get("adapter"),
         "backbone": config.get("backbone"),
         "mode": config.get("mode", "train"),
+        "checkpoint_name": config.get("checkpoint_name") or "",
         "metrics": config.get("metrics") or [],
         "checkpoints": config.get("checkpoints") or [],
         "train_seeds": ", ".join(str(s) for s in seeds.get("train", [])),
@@ -135,6 +136,12 @@ def config_form() -> dict:
                 checkpoint_choices(values["adapter"], values["agent_id"], agent_online),
                 key="checkpoints",
             )
+        else:
+            values["checkpoint_name"] = st.text_input(
+                "Checkpoint name (optional)",
+                key="checkpoint_name",
+                help="Saved as checkpoint_<name>_<train seed>; leave blank to use the content hash.",
+            )
 
         st.markdown("**Seeds**")
 
@@ -205,6 +212,9 @@ def build_config(values: dict) -> dict:
 
     if values["mode"] == "train":
         seeds["train"] = json.loads(f"[{values['train_seeds']}]")
+        checkpoint_name = values.get("checkpoint_name", "").strip()
+        if checkpoint_name:
+            config["checkpoint_name"] = checkpoint_name
     else:
         config["checkpoints"] = values["checkpoints"]
 
