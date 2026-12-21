@@ -443,7 +443,7 @@ AI-LAB offers two methods for running jobs:
 
 **Workflow inside the cluster**: the agent receives a training or evaluation job from SeedGuard API, it looks up the corresponding image path (pulled beforehand). Then the agent generates and submits a SLURM batch Script (through the backend that the agent just built) to the compute queue. SLURM allocates a compte node with GPU, the job starts the container so the code runs inside container's environment while saving checkpoints back in a Ceph storage mounted on the cluster.
 
-/!\ so (vocabulary wise) 1 SLURM batch script = 1 job = 1 seed  /!\ 
+/!\ so (vocabulary wise) 1 SLURM batch script = 1 job = 1 seed  /!\
 
 ---
 
@@ -727,7 +727,7 @@ changed the record afterwards.
   past entry breaks every later hash.
 
 *Ledger and anchor*
-c.f report directly 
+c.f report directly
 
 **Not implemented**
 

@@ -76,10 +76,19 @@ def form_app():
     agents = {"cosmins_agent": ["ck1", "ck2", "ck3"], "idle_agent": []}
     offline = st.session_state.get("offline")  # the busy agent stops reporting
     manifest = {
-        "backbones": {"b": {"allowed_params": {}}},
+        "backbones": {
+            "b": {
+                "allowed_params": {
+                    "learning_rate": 0.1,
+                    "mc_dropout": True,
+                    "mc_passes": 10,
+                }
+            }
+        },
         "dataset": ["d"],
         "valid_metrics": ["acc"],
         "stochastic_sources": {"infer": []},
+        "evaluation_params": ["mc_dropout", "mc_passes"],
     }
     api.list_adapters = lambda: ["ecr"]
     api.get_adapter = lambda name: manifest
@@ -96,7 +105,8 @@ def form_app():
     api.list_checkpoints = lambda adapter, agent_id=None: (
         ["local-artifact"] if offline else agents.get(agent_id, [])
     )
-    form.config_form()
+    values = form.config_form()
+    st.session_state["built_config"] = form.build_config(values)
 
 
 def open_form():
@@ -104,6 +114,13 @@ def open_form():
 
 
 class AgentPickerTests(unittest.TestCase):
+    def test_training_checkpoint_name_is_included_in_the_config(self):
+        at = open_form()
+        at.text_input(key="checkpoint_name").set_value("sentiment").run()
+        self.assertEqual(
+            at.session_state["built_config"]["checkpoint_name"], "sentiment"
+        )
+
     def test_evaluate_only_offers_agents_that_have_checkpoints(self):
         at = open_form()
         at.selectbox(key="mode").select("evaluate").run()
@@ -137,6 +154,22 @@ class AgentPickerTests(unittest.TestCase):
         at.session_state["offline"] = True
         at.multiselect(key="metrics").select("acc").run()
         self.assertEqual(at.selectbox(key="agent_id").value, "Any available")
+
+    def test_evaluate_exposes_only_inference_hyperparameters_and_submits_them(self):
+        at = open_form()
+        at.selectbox(key="mode").select("evaluate").run()
+
+        self.assertIn("hp_mc_dropout", at.session_state)
+        self.assertIn("hp_mc_passes", at.session_state)
+        self.assertNotIn("hp_learning_rate", at.session_state)
+
+        at.text_input(key="hp_mc_dropout").set_value("false")
+        at.text_input(key="hp_mc_passes").set_value("1").run()
+
+        self.assertEqual(
+            at.session_state["built_config"]["hyperparameters"],
+            {"mc_dropout": False, "mc_passes": 1},
+        )
 
 
 if __name__ == "__main__":

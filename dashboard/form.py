@@ -24,6 +24,7 @@ def fill_from_yaml(text: str) -> None:
         "adapter": config.get("adapter"),
         "backbone": config.get("backbone"),
         "mode": config.get("mode", "train"),
+        "checkpoint_name": config.get("checkpoint_name") or "",
         "metrics": config.get("metrics") or [],
         "checkpoints": config.get("checkpoints") or [],
         "train_seeds": ", ".join(str(s) for s in seeds.get("train", [])),
@@ -135,6 +136,12 @@ def config_form() -> dict:
                 checkpoint_choices(values["adapter"], values["agent_id"], agent_online),
                 key="checkpoints",
             )
+        else:
+            values["checkpoint_name"] = st.text_input(
+                "Checkpoint name (optional)",
+                key="checkpoint_name",
+                help="Saved as checkpoint_<name>_<train seed>; leave blank to use the content hash.",
+            )
 
         st.markdown("**Seeds**")
 
@@ -158,15 +165,26 @@ def config_form() -> dict:
             placeholder="0",
         )
 
-        if values["mode"]=="train":
+        values["hyperparameters"] = {}
+        allowed = manifest["backbones"][values["backbone"]]["allowed_params"]
+        if values["mode"] == "train":
             st.markdown("**Hyperparameters** (empty = adapter default)")
-            values["hyperparameters"] = {}
-            allowed = manifest["backbones"][values["backbone"]]["allowed_params"]
+            parameter_names = list(allowed)
+        else:
+            parameter_names = list(manifest.get("evaluation_params", []))
+            if parameter_names:
+                st.markdown("**Inference settings** (empty = adapter default)")
 
-            for column, name in zip(st.columns(3) * len(allowed), allowed):
-                values["hyperparameters"][name] = column.text_input(
-                    name, key="hp_" + name, placeholder=f"default ({allowed[name]})"
-                )
+        unknown = set(parameter_names) - set(allowed)
+        if unknown:
+            raise ValueError(
+                f"Manifest lists unsupported evaluation parameters: {sorted(unknown)}"
+            )
+
+        for column, name in zip(st.columns(3) * len(parameter_names), parameter_names):
+            values["hyperparameters"][name] = column.text_input(
+                name, key="hp_" + name, placeholder=f"default ({allowed[name]})"
+            )
 
     return values
 
@@ -175,7 +193,7 @@ def config_form() -> dict:
 def build_config(values: dict) -> dict:
     hyperparameters = {
         name: json.loads(text)
-        for name, text in values["hyperparameters"].items()
+        for name, text in values.get("hyperparameters", {}).items()
         if text.strip()
     }
 
@@ -194,6 +212,9 @@ def build_config(values: dict) -> dict:
 
     if values["mode"] == "train":
         seeds["train"] = json.loads(f"[{values['train_seeds']}]")
+        checkpoint_name = values.get("checkpoint_name", "").strip()
+        if checkpoint_name:
+            config["checkpoint_name"] = checkpoint_name
     else:
         config["checkpoints"] = values["checkpoints"]
 

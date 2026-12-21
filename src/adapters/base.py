@@ -32,6 +32,7 @@ class Manifest:
     # An experiment's own ``resources`` override these key by key.
     resources: dict = field(default_factory=dict)
     stopping: dict = field(default_factory=dict)
+    evaluation_params: tuple[str, ...] = ()
 
     def validate_spec(self, spec: Spec) -> None:
         """Everything checkable WITHOUT the heavy library. Raises ValueError."""
