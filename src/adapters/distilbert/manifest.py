@@ -41,8 +41,8 @@ MANIFEST = Manifest(
         "time": "02:00:00",
     },
     stopping={
-        "min_seeds": 3,
-        "max_seeds": 5,
+        "min_seeds": 8,
+        "max_seeds": 12,
         "batch_size": 1,
         "stability_threshold": 0.05,
     },
