@@ -158,28 +158,37 @@ def config_form() -> dict:
             placeholder="0",
         )
 
+        values["hyperparameters"] = {}
+        allowed = manifest["backbones"][values["backbone"]]["allowed_params"]
         if values["mode"] == "train":
             st.markdown("**Hyperparameters** (empty = adapter default)")
-            values["hyperparameters"] = {}
-            allowed = manifest["backbones"][values["backbone"]]["allowed_params"]
+            parameter_names = list(allowed)
+        else:
+            parameter_names = list(manifest.get("evaluation_params", []))
+            if parameter_names:
+                st.markdown("**Inference settings** (empty = adapter default)")
 
-            for column, name in zip(st.columns(3) * len(allowed), allowed):
-                values["hyperparameters"][name] = column.text_input(
-                    name, key="hp_" + name, placeholder=f"default ({allowed[name]})"
-                )
+        unknown = set(parameter_names) - set(allowed)
+        if unknown:
+            raise ValueError(
+                f"Manifest lists unsupported evaluation parameters: {sorted(unknown)}"
+            )
+
+        for column, name in zip(st.columns(3) * len(parameter_names), parameter_names):
+            values["hyperparameters"][name] = column.text_input(
+                name, key="hp_" + name, placeholder=f"default ({allowed[name]})"
+            )
 
     return values
 
 
 # Builds the config object from the form
 def build_config(values: dict) -> dict:
-    hyperparameters = {}
-    if values["mode"] == "train":
-        hyperparameters = {
-            name: json.loads(text)
-            for name, text in values["hyperparameters"].items()
-            if text.strip()
-        }
+    hyperparameters = {
+        name: json.loads(text)
+        for name, text in values.get("hyperparameters", {}).items()
+        if text.strip()
+    }
 
     # An empty infer box means seed 0
     seeds = {"infer": json.loads(f"[{values['infer_seeds'].strip() or 0}]")}
