@@ -133,7 +133,7 @@ class Adapter(ABC):
 
     # generic checks, free for every adapter
     def check_determinism(self, result, infer_seed, metrics, tol=0.0) -> dict:
-        """Same checkpoint + same seed, twice. Any difference = hidden randomness."""
+        """Same checkpoint + same infer seed, twice. Any difference = hidden randomness."""
         a = self.evaluate(result, infer_seed, metrics)
         b = self.evaluate(result, infer_seed, metrics)
         diffs = {m: abs(a[m] - b[m]) for m in metrics}
